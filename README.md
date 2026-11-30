@@ -33,6 +33,9 @@ Android 8.0 이상에서 설치할 수 있다. GitHub에 로그인한 뒤 [Andro
 
 | 궁금한 내용 | 문서 |
 |---|---|
+| 각 화면의 버튼·옵션은 정확히 어떻게 동작하나? | [전체 기능 목록](docs/FEATURES.md) |
+| 다음 개선 요청이나 아이디어는 어디에 남기나? | [개선 제안](docs/IMPROVEMENTS.md) |
+| 변경 내용을 어떤 문서에 어떻게 적나? | [문서 작성 규칙](docs/DOCUMENTATION.md) |
 | 어떤 파일에서 시작하며, 수정 후 무엇을 확인하나? | [개발 안내](docs/development/README.md) |
 | 어떤 요청이 어느 버전에 반영됐나? | [버전별 변경·검증 기록](docs/REQUESTS_AND_CHANGELOG.md) |
 | 백업 파일의 열과 단위는 무엇인가? | [백업 형식](docs/BACKUP_FORMAT.md) |
