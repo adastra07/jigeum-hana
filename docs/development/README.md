@@ -1,0 +1,43 @@
+# 지금 하나 개발 안내
+
+## 앱이 커져 온 순서
+
+| 단계 | 결정 | 다음 수정에도 지킬 동작 |
+|---|---|---|
+| 할 일 하나에 집중 | v1.2 APK에서 출발해 네이티브 Android 앱으로 재구성했다. 타이머에 이어 미지정과 항목별 스탑워치를 추가했다. | 완료 체크, 집중 해제, 측정 일시정지는 서로 다른 동작이다. 항목을 바꾸어도 누적 시간은 보존한다. |
+| 목록 정리 | 항목 드래그, 분류 관리, 휴지통을 도입했다. | 완료한 항목을 아래에 모아도 기준 순서를 보존한다. 분류 순서가 바뀌어도 항목의 소속은 ID로 유지한다. |
+| 날짜가 있는 기록 | 월간 달력, 날짜별 목록, 자동 저장 편집기를 연결했다. | 월을 넘길 때는 날짜 영역만 움직인다. 여러 날 일정은 시작일부터 종료일까지 보인다. 미분류 탭을 숨겨도 ‘모두’에서 해당 일정을 볼 수 있다. |
+| 기기 밖으로 데이터 옮기기 | 전용 백업 DB로 체크리스트와 캘린더를 함께 내보내고 가져온다. | 복원 전 검증과 교체 확인을 거친다. 취소·오류 때 기존 데이터를 보존하고, 예전 백업에 없는 설정은 기본값으로 읽는다. |
+
+## 구현 위치
+
+Kotlin 소스는 [focuswallpaper](../../app/src/main/java/com/adastra/focuswallpaper/), 회귀 테스트는 [test](../../app/src/test/java/com/adastra/focuswallpaper/)에 있다.
+
+| 작업 | 먼저 볼 파일 | 관련 동작 |
+|---|---|---|
+| 체크리스트·설정 | `MainActivity.kt`, `Store.kt`, `TaskOrder.kt`, `TaskDragReorder.kt` | SharedPreferences의 할 일·기준 순서, 표시 순서, 세로 드래그 |
+| 목록·분류 전환 | `CategoryStrip.kt`, `CategoryOrderControls.kt`, `StartupSelection.kt` | 두 화면의 공통 조작, 첫 실행과 탭 복귀의 선택 차이 |
+| 집중·기기 연동 | `TimerState.kt`, `TimerEngine.kt`, `WallpaperRenderer.kt` | 측정 상태, 완료 알람·알림 조작, 홈·잠금 배경 적용과 문구 제거 |
+| 캘린더 | `CalendarUi.kt`, `CalendarMonthView.kt`, `NoteEditorActivity.kt`, `NoteRepository.kt` | 월간 표시 → 날짜 목록 → 편집, 자동 저장, SQLite `notes.db` |
+| 삭제·복원 | `TrashUi.kt`, `Store.kt`, `NoteRepository.kt` | 두 종류의 휴지통에 같은 조작을 제공하고 각 저장소에서 복원 |
+| 백업 | `BackupExporter.kt`, `BackupImporter.kt`, `BackupDatabase.kt` | 두 저장소의 스냅샷, 파일 검사, 교체 실패 시 복구. [SQL 스키마](../../app/src/main/assets/backup-schema-v1.sql) |
+
+## 수정할 때 확인할 경계
+
+- **항목과 목록의 정렬** — 할 일은 항목의 중심이 이웃 행에 들어갈 때 이동한다. 대화에서 요청한 상단 목록·분류의 드래그 정렬은 후속 항목이다. v1.31의 두 화면은 이름을 길게 누른 뒤 같은 화살표 컨트롤을 쓴다.
+- **시작과 복귀** — 시작 선택의 초기값은 체크리스트 ‘이전 선택’, 캘린더 ‘맨 왼쪽’이다. 캘린더에서 ‘기본’은 미분류, ‘맨 왼쪽’은 모두다. 숨기거나 삭제한 선택은 보이는 첫 항목으로 대체한다. 같은 실행 중 탭을 오가면 보던 위치를 유지한다.
+- **화면 크기와 터치** — 체크리스트와 달력의 분류 줄, 추가 버튼과 내용 시작 위치를 함께 비교한다. 큰 글자, 긴 분류명, 키보드를 연 상태에서 버튼과 입력란이 잘리는지 확인한다.
+- **기기에서 확인할 부분** — 잠금·절전·재부팅 뒤의 시간과 알림, 배경 적용·해제, 실제 손가락으로 하는 스크롤과 드래그는 실기기 확인 대상으로 기록한다. 정확한 알람 권한이 없으면 완료 알림이 늦어질 수 있다.
+- **확장 범위** — 일반 노트·노트북과 기기 간 동기화는 현재 제공 기능 밖에 있다. 백업 DB는 사용자가 선택한 시점의 파일이다. 개인 DB나 서명 키는 저장소에 올리지 않는다.
+
+## 빌드와 검증
+
+JDK 17, Android SDK Platform 35와 Build Tools 35.0.0을 준비하고 Android Studio에서 프로젝트를 열거나 SDK 위치를 지정한다. 저장소 루트에서 실행한다.
+
+```sh
+./gradlew testDebugUnitTest lintDebug assembleDebug
+```
+
+Windows에서는 `gradlew.bat testDebugUnitTest lintDebug assembleDebug`를 사용한다. APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성된다.
+
+[Android Debug APK](../../.github/workflows/android-debug.yml)는 PR, main 푸시, 수동 실행에서 같은 검사를 수행한다. [기존 공개 APK 워크플로](../../.github/workflows/publish-apk.yml)는 v1.13 산출물 전용이다. v1.31 기능 변경 당시 [빌드 #53](https://github.com/adastra07/jigeum-hana/actions/runs/45333083629)은 테스트 90개, lint, APK 빌드를 통과했다. 이후 변경도 해당 버전의 검증 결과와 실기기 확인 여부를 [변경 기록](../REQUESTS_AND_CHANGELOG.md)에 남긴다.

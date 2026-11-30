@@ -46,7 +46,9 @@
 
 반복 일정·일정 알림·D-DAY·상단 고정·즐겨찾기·보관함·비밀번호 잠금·체크리스트 마감일은 사용자 결정에 따라 필드와 테이블 모두 제외했다. 일반 노트·노트북·폴더·이미지는 후속 작업이다. 베이스노트 원본 DB와 개인 데이터는 소스·테스트·APK에 포함하지 않는다.
 
-v1.26은 백업 생성과 내보내기만 제공하며, 앱에서의 가져오기·복원 UI와 베이스노트 변환은 구현 범위에 포함하지 않는다.
+## 가져오기
+
+v1.26에서 내보내기를, v1.27에서 가져오기를 도입했다. 가져오기는 형식 1의 파일을 검사하고 사용자 확인 후 기존 데이터를 교체한다. 파일 선택이나 교체를 취소하면 기존 데이터를 유지한다. BaseNote DB를 옮기려면 먼저 이 명세에 맞춰 변환해야 한다.
 
 ### v1.30 선택적 표시 설정
 
@@ -54,4 +56,6 @@ v1.26은 백업 생성과 내보내기만 제공하며, 앱에서의 가져오�
 
 완료 항목 표시 설정 `app_settings.completed_tasks_last`(0/1, 기본 1), 완료 순서용 `tasks.completed_at_epoch_ms`(0 이상 정수, 기본 0)도 선택적 확장 열이다. 저장된 tasks.position은 체크 해제 시 복귀할 기준 순서이며, 완료 순서는 추가 열로 분리한다. 이전 백업에서 없는 열은 각각 1과 0으로 읽는다.
 
-v1.31의 선택적 열: `app_settings.checklist_start_mode`(default/first/last, 기본 last), `calendar_start_mode`(같은 값, 기본 first), `last_calendar_category_id`(기본 빈 문자열=모두). 기존 백업에서 누락되면 위 기본값을 사용한다.
+### v1.31 시작 선택 설정
+
+선택적 열은 다음과 같다. `app_settings.checklist_start_mode`(default/first/last, 기본 last), `calendar_start_mode`(같은 값, 기본 first), `last_calendar_category_id`(기본 빈 문자열=모두). 기존 백업에서 누락되면 위 기본값을 사용한다.
