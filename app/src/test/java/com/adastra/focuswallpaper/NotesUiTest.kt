@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +38,16 @@ class NotesUiTest {
                 ?.takeIf { it.startsWith("notes:row:") }
                 ?.removePrefix("notes:row:")
         }
+    }
+
+    private fun dialogLabels(dialog: AlertDialog): List<String> =
+        (0 until dialog.listView.count).map { dialog.listView.getItemAtPosition(it).toString() }
+
+    private fun chooseDialogItem(dialog: AlertDialog, label: String) {
+        val index = dialogLabels(dialog).indexOf(label)
+        assertTrue("Missing dialog item: $label", index >= 0)
+        assertTrue(dialog.listView.performItemClick(null, index, index.toLong()))
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test fun favoritesStayAboveNewerMemosInRecentAndUnpinningRestoresDateOrder() {
@@ -159,6 +170,85 @@ class NotesUiTest {
 
             tagged(root, "nav:notes").performClick()
             tagged(root, "notes:folder:${folder.id}").performClick()
+            tagged(root, "notes:folder:${child.id}").performClick()
+            tagged(root, "notes:memo:${memo.id}")
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun selectionButtonAndLongPressEnableMovingTwoMemosWithoutChangingTheirRecords() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val root = activity.window.decorView
+        val source = NoteFolder(id = "source", name = "작업")
+        val archive = NoteFolder(id = "archive", name = "보관")
+        val destination = NoteFolder(id = "destination", name = "완료", parentId = archive.id)
+        val first = Note(id = "first", title = "첫 메모", body = "첫 내용", folderId = source.id, updatedAt = 100, isFavorite = true)
+        val second = Note(id = "second", title = "둘째 메모", body = "둘째 내용", updatedAt = 200)
+        val untouched = Note(id = "untouched", title = "유지할 메모", folderId = source.id, updatedAt = 300)
+        withRepository(activity) { repo ->
+            listOf(source, archive, destination).forEach(repo::saveFolder)
+            listOf(first, second, untouched).forEach(repo::save)
+            tagged(root, "nav:notes").performClick()
+            val before = rowOrder(root, first.id)
+
+            tagged(root, "notes:select").performClick()
+            assertFalse(tagged(root, "notes:selection-move").isEnabled)
+            assertFalse((tagged(root, "notes:checked:${first.id}") as CheckBox).isChecked)
+            tagged(root, "notes:selection-cancel").performClick()
+            assertNull(root.findViewWithTag<View>("notes:checked:${first.id}"))
+
+            assertTrue(tagged(root, "notes:memo:${first.id}").performLongClick())
+            assertTrue((tagged(root, "notes:checked:${first.id}") as CheckBox).isChecked)
+            tagged(root, "notes:checked:${second.id}").performClick()
+            assertTrue((tagged(root, "notes:checked:${second.id}") as CheckBox).isChecked)
+            tagged(root, "notes:selection-move").performClick()
+            val picker = ShadowAlertDialog.getLatestAlertDialog()
+            chooseDialogItem(picker, "보관 › 완료")
+            picker.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(listOf(second.copy(folderId = destination.id), first.copy(folderId = destination.id)),
+                repo.ordinaryNotesInFolder(destination.id))
+            assertEquals(listOf(untouched), repo.ordinaryNotesInFolder(source.id))
+            assertEquals(before, rowOrder(root, first.id))
+            assertNull(root.findViewWithTag<View>("notes:checked:${first.id}"))
+            tagged(root, "notes:select")
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun folderMoveExcludesItsOwnSubtreeAndNumbersAConflictingName() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val root = activity.window.decorView
+        val source = NoteFolder(id = "source", name = "프로젝트")
+        val child = NoteFolder(id = "child", name = "회의", parentId = source.id)
+        val destination = NoteFolder(id = "destination", name = "보관")
+        val duplicate = NoteFolder(id = "duplicate", name = source.name, parentId = destination.id)
+        val numbered = NoteFolder(id = "numbered", name = "${source.name} (2)", parentId = destination.id)
+        val memo = Note(id = "memo", title = "회의 결과", folderId = child.id)
+        withRepository(activity) { repo ->
+            listOf(source, child, destination, duplicate, numbered).forEach(repo::saveFolder)
+            repo.save(memo)
+            tagged(root, "nav:notes").performClick()
+            tagged(root, "notes:view:folders").performClick()
+            tagged(root, "notes:folder:${source.id}:menu").performClick()
+            chooseDialogItem(ShadowAlertDialog.getLatestAlertDialog(), "폴더 이동")
+            val picker = ShadowAlertDialog.getLatestAlertDialog()
+            assertFalse("프로젝트" in dialogLabels(picker))
+            assertFalse("프로젝트 › 회의" in dialogLabels(picker))
+            chooseDialogItem(picker, "보관")
+            picker.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(source.copy(name = "프로젝트 (3)", parentId = destination.id),
+                repo.folders().single { it.id == source.id })
+            assertEquals(child, repo.folders().single { it.id == child.id })
+            assertEquals(listOf(memo), repo.ordinaryNotesInFolder(child.id))
+            assertNull(root.findViewWithTag<View>("notes:folder:${source.id}"))
+            tagged(root, "notes:folder:${destination.id}").performClick()
+            tagged(root, "notes:folder:${source.id}").performClick()
             tagged(root, "notes:folder:${child.id}").performClick()
             tagged(root, "notes:memo:${memo.id}")
         }

@@ -210,6 +210,113 @@ class NoteRepositoryTest {
         assertEquals(active, repo.get(active.id))
         assertEquals(calendar, repo.get(calendar.id))
     }
+    @Test fun bulkMoveKeepsMemoIdsContentFavoritesAndTimestamps() {
+        val root = NoteFolder(id = "root", name = "작업")
+        val destination = NoteFolder(id = "child", name = "초안", parentId = root.id)
+        listOf(root, destination).forEach(repo::saveFolder)
+        val memo = Note(id = "memo", body = "내용", isFavorite = true, createdAt = 10, updatedAt = 30)
+        val other = Note(id = "other", title = "제목", folderId = root.id, createdAt = 5, updatedAt = 20)
+        val alreadyThere = Note(id = "there", title = "기존 메모", folderId = destination.id, updatedAt = 15)
+        listOf(memo, other, alreadyThere).forEach(repo::save)
+
+        assertTrue(repo.moveOrdinaryNotes(setOf(memo.id, other.id, alreadyThere.id), destination.id))
+        repo.close()
+        repo = NoteRepository(context)
+        assertEquals(listOf(memo.copy(folderId = destination.id), other.copy(folderId = destination.id), alreadyThere),
+            repo.ordinaryNotesInFolder(destination.id))
+        assertTrue(repo.moveOrdinaryNotes(setOf(memo.id), null))
+        assertEquals(listOf(memo), repo.ordinaryNotesInFolder(null))
+    }
+    @Test fun bulkMoveRejectsUnavailableMemosAndDestinationsWithoutPartialChanges() {
+        val destination = NoteFolder(id = "destination", name = "열린 폴더")
+        val hidden = NoteFolder(id = "hidden", name = "삭제할 폴더")
+        val hiddenChild = NoteFolder(id = "hidden-child", name = "하위 폴더", parentId = hidden.id)
+        listOf(destination, hidden, hiddenChild).forEach(repo::saveFolder)
+        val memo = Note(id = "memo", title = "메모")
+        val deleted = Note(id = "trashed", title = "휴지통").trash(10)
+        val hiddenMemo = Note(id = "hidden-memo", title = "숨어 있는 메모", folderId = hiddenChild.id)
+        val calendar = Note(id = "calendar", title = "일정", schedule = NoteSchedule(day))
+        listOf(memo, deleted, hiddenMemo, calendar).forEach(repo::save)
+        repo.trashFolder(hidden.id, 20)
+
+        for (invalid in listOf(deleted.id, hiddenMemo.id, calendar.id, "missing")) {
+            assertFalse(repo.moveOrdinaryNotes(setOf(memo.id, invalid), destination.id))
+        }
+        for (unavailable in listOf(hidden.id, hiddenChild.id, "missing")) {
+            assertFalse(repo.moveOrdinaryNotes(setOf(memo.id), unavailable))
+        }
+        assertFalse(repo.moveOrdinaryNotes(emptySet(), destination.id))
+        assertEquals(memo, repo.get(memo.id))
+        assertEquals(deleted, repo.get(deleted.id))
+        assertEquals(hiddenMemo, repo.get(hiddenMemo.id))
+        assertEquals(calendar, repo.get(calendar.id))
+        assertTrue(repo.ordinaryNotesInFolder(destination.id).isEmpty())
+    }
+    @Test fun bulkMoveRollsBackEarlierBatchesWhenALaterSelectionIsMissing() {
+        val folder = NoteFolder(name = "폴더")
+        repo.saveFolder(folder)
+        val ids = (1..501).map { "memo-$it" }.toSet()
+        val db = repo.writableDatabase
+        db.beginTransaction()
+        try {
+            ids.forEach { repo.save(Note(id = it, title = it)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+
+        assertFalse(repo.moveOrdinaryNotes(ids + "missing", folder.id))
+        assertTrue(repo.ordinaryNotesInFolder(folder.id).isEmpty())
+        assertEquals(ids, repo.ordinaryNotesInFolder(null).map { it.id }.toSet())
+        assertTrue(repo.moveOrdinaryNotes(ids, folder.id))
+        assertEquals(ids, repo.ordinaryNotesInFolder(folder.id).map { it.id }.toSet())
+    }
+    @Test fun movingAFolderKeepsItsTreeAndRejectsCyclesAndInactiveFolders() {
+        val source = NoteFolder(id = "source", name = "Record")
+        val child = NoteFolder(id = "child", name = "하위 폴더", parentId = source.id)
+        val destination = NoteFolder(id = "destination", name = "작업")
+        val nestedDestination = NoteFolder(id = "nested", name = "초안", parentId = destination.id)
+        val reserved = NoteFolder(id = "reserved", name = "record", parentId = destination.id, deletedAt = 10)
+        val second = NoteFolder(id = "second", name = "RECORD (2)", parentId = destination.id)
+        listOf(source, child, destination, nestedDestination, reserved, second).forEach(repo::saveFolder)
+        val memo = Note(id = "memo", title = "메모", folderId = child.id)
+        repo.save(memo)
+
+        assertFalse(repo.moveFolder(source.id, source.id))
+        assertFalse(repo.moveFolder(source.id, child.id))
+        assertFalse(repo.moveFolder(source.id, reserved.id))
+        assertFalse(repo.moveFolder(source.id, "missing"))
+        assertTrue(repo.moveFolder(source.id, nestedDestination.id))
+        assertEquals(setOf(source.copy(parentId = nestedDestination.id), child, destination, nestedDestination, second),
+            repo.folders().toSet())
+        assertEquals(memo, repo.get(memo.id))
+
+        repo.trashFolder(destination.id, 20)
+        assertFalse(repo.moveFolder(source.id, null))
+        repo.restoreFolder(destination.id)
+        assertTrue(repo.moveFolder(source.id, null))
+        assertTrue(repo.moveFolder(source.id, null))
+        assertEquals(setOf(source, child, destination, nestedDestination, reserved, second),
+            repo.folders(includeTrash = true).toSet())
+        assertTrue(repo.moveFolder(source.id, destination.id))
+        assertEquals(setOf(source.copy(name = "Record (3)", parentId = destination.id),
+            child, destination, nestedDestination, reserved, second), repo.folders(includeTrash = true).toSet())
+        assertEquals(memo, repo.get(memo.id))
+    }
+    @Test fun automaticFolderSuffixKeepsUnicodeWholeAndReservesTheRootCalendarName() {
+        val parent = NoteFolder(id = "parent", name = "하위 분류")
+        val stem = "가".repeat(19)
+        val name = "${stem}😀메모"
+        val source = NoteFolder(id = "source", name = name, parentId = parent.id)
+        val existing = NoteFolder(id = "existing", name = name)
+        val calendar = NoteFolder(id = "calendar", name = "캘린더 메모", parentId = parent.id)
+        listOf(parent, source, existing, calendar).forEach(repo::saveFolder)
+
+        assertTrue(repo.moveFolder(source.id, null))
+        assertTrue(repo.moveFolder(calendar.id, null))
+        assertEquals(setOf(parent, existing, source.copy(name = "$stem (2)", parentId = null),
+            calendar.copy(name = "캘린더 메모 (2)", parentId = null)), repo.folders().toSet())
+    }
     private fun input(root: View, description: String): EditText? {
         if (root is EditText && root.contentDescription == description) return root
         if (root is ViewGroup) for (i in 0 until root.childCount) input(root.getChildAt(i), description)?.let { return it }

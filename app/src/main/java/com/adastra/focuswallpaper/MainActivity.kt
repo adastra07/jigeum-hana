@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var noteRepository: NoteRepository
     private lateinit var calendarUi: CalendarUi
     private lateinit var notesUi: NotesUi
+    private lateinit var notesSelectionToolbar: LinearLayout
     private var trashKind = "tasks"
     private lateinit var page: LinearLayout
     private lateinit var pageScroll: ScrollView
@@ -87,6 +88,8 @@ class MainActivity : Activity() {
             if (!newSession) {
                 folderId = savedInstanceState?.getString("notesFolderId")
                 calendarOpen = savedInstanceState?.getBoolean("notesCalendarOpen") == true
+                restoreSelection(savedInstanceState?.getBoolean("notesSelecting") == true,
+                    savedInstanceState?.getStringArrayList("notesSelectedMemoIds").orEmpty())
             }
         }
         if (newSession) {
@@ -128,6 +131,8 @@ class MainActivity : Activity() {
         pause = flat("") { togglePause() }.apply { setPadding(dp(13), 0, dp(13), 0) }
         timerPanel.addView(pause, LinearLayout.LayoutParams(dp(44), dp(44)))
         timerPanel.addView(flat("×") { clearFocus() }.apply { textSize = 24f; contentDescription = "집중 해제" }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        notesSelectionToolbar = column().apply { setPadding(dp(16), 0, dp(16), dp(4)); visibility = View.GONE }
+        root.addView(notesSelectionToolbar, LinearLayout.LayoutParams(-1, -2))
         page = column().apply { setPadding(dp(16), 0, dp(16), dp(16)) }
         pageScroll = ScrollView(this).apply { isFillViewport = true; addView(page) }
         val contentFrame = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
@@ -217,6 +222,8 @@ class MainActivity : Activity() {
             "settings" -> renderSettings()
             else -> renderTasks()
         }
+        if (screen == "notes") notesUi.renderSelectionToolbar(notesSelectionToolbar)
+        else notesSelectionToolbar.visibility = View.GONE
         pageAddButton.contentDescription = if (screen == "calendar") "일정 추가" else "메모 추가"
         pageAddButton.tag = if (screen == "calendar") "calendar:add-memo" else "notes:add-memo"
         pageAddButton.visibility = if (screen == "calendar" || (screen == "notes" && notesUi.canAddMemo)) View.VISIBLE else View.GONE
@@ -239,6 +246,7 @@ class MainActivity : Activity() {
                 contentDescription = label
                 setOnClickListener {
                     if (screen != id) {
+                        if (screen == "notes") notesUi.clearSelection()
                         screen = id; renderPage()
                         if (id == "notes") pageScroll.scrollTo(0, 0)
                     }
@@ -878,6 +886,7 @@ class MainActivity : Activity() {
         outState.putString("calendarFilter", calendarUi.filter); outState.putString("trashKind", trashKind)
         outState.putBoolean("notesBrowseFolders", notesUi.browseFolders); outState.putString("notesFolderId", notesUi.folderId)
         outState.putBoolean("notesCalendarOpen", notesUi.calendarOpen)
+        outState.putBoolean("notesSelecting", notesUi.selecting); outState.putStringArrayList("notesSelectedMemoIds", notesUi.selectedMemos())
         outState.putBoolean("otherSettingsExpanded", otherSettingsExpanded)
         super.onSaveInstanceState(outState) }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

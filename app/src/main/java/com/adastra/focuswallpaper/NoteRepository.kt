@@ -2,6 +2,7 @@ package com.adastra.focuswallpaper
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
@@ -20,6 +21,8 @@ class NoteRepository(context: Context) : SQLiteOpenHelper(context.applicationCon
         """
         const val ACTIVE_FOLDER_PARENT = "(parent_id IS NULL OR parent_id IN ($ACTIVE_FOLDER_IDS))"
         const val ACTIVE_NOTE_FOLDER = "(folder_id IS NULL OR folder_id IN ($ACTIVE_FOLDER_IDS))"
+        const val MAX_FOLDER_NAME_LENGTH = 24
+        const val CALENDAR_FOLDER_NAME = "캘린더 메모"
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -68,7 +71,10 @@ class NoteRepository(context: Context) : SQLiteOpenHelper(context.applicationCon
         }
     }
 
-    private fun findFolder(id: String): NoteFolder? = readFolders("id=?", arrayOf(id)).singleOrNull()
+    private fun findFolder(id: String, activeOnly: Boolean = false): NoteFolder? {
+        val selection = if (activeOnly) "id=? AND id IN ($ACTIVE_FOLDER_IDS)" else "id=?"
+        return readFolders(selection, arrayOf(id)).singleOrNull()
+    }
 
     fun saveFolder(folder: NoteFolder) {
         require(folder.id.isNotBlank() && folder.name.isNotBlank() && folder.deletedAt >= 0)
@@ -101,6 +107,47 @@ class NoteRepository(context: Context) : SQLiteOpenHelper(context.applicationCon
         } finally {
             db.endTransaction()
         }
+    }
+
+    fun moveFolder(id: String, parentId: String?): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val folder = findFolder(id, activeOnly = true) ?: return false
+            if (parentId != null && findFolder(parentId, activeOnly = true) == null) return false
+            if (folder.parentId != parentId) {
+                val name = availableFolderName(folder, parentId)
+                saveFolder(folder.copy(name = name, parentId = parentId))
+            }
+            db.setTransactionSuccessful()
+            return true
+        } catch (_: IllegalArgumentException) {
+            return false
+        } catch (_: SQLiteConstraintException) {
+            return false
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun availableFolderName(folder: NoteFolder, parentId: String?): String {
+        var name = folder.name
+        var number = 2
+        while (folderNameOccupied(folder.id, parentId, name)) {
+            val suffix = " (${number++})"
+            var end = minOf(folder.name.length, MAX_FOLDER_NAME_LENGTH - suffix.length)
+            if (end > 0 && Character.isHighSurrogate(folder.name[end - 1])) end--
+            name = folder.name.substring(0, end).trimEnd() + suffix
+        }
+        return name
+    }
+
+    private fun folderNameOccupied(id: String, parentId: String?, name: String): Boolean {
+        if (parentId == null && name == CALENDAR_FOLDER_NAME) return true
+        return readableDatabase.rawQuery(
+            "SELECT 1 FROM note_folders WHERE COALESCE(parent_id,'')=? AND name=? COLLATE NOCASE AND id<>? LIMIT 1",
+            arrayOf(parentId.orEmpty(), name, id)
+        ).use { it.moveToFirst() }
     }
 
     fun trashFolder(id: String, now: Long) {
@@ -181,6 +228,29 @@ class NoteRepository(context: Context) : SQLiteOpenHelper(context.applicationCon
     fun ordinaryNotesInFolder(folderId: String?): List<Note> {
         val inFolder = if (folderId == null) "folder_id IS NULL" else "folder_id=? AND $ACTIVE_NOTE_FOLDER"
         return readNotes("date_start IS NULL AND deleted_at=0 AND $inFolder", folderId?.let { arrayOf(it) })
+    }
+
+    fun moveOrdinaryNotes(ids: Set<String>, folderId: String?): Boolean {
+        if (ids.isEmpty()) return false
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (folderId != null && findFolder(folderId, activeOnly = true) == null) return false
+            // Older Android SQLite versions limit each query to 999 parameters.
+            for (chunk in ids.chunked(500)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                val notes = readNotes(
+                    "id IN ($placeholders) AND date_start IS NULL AND deleted_at=0 AND $ACTIVE_NOTE_FOLDER",
+                    chunk.toTypedArray()
+                )
+                if (notes.size != chunk.size) return false
+                notes.filter { it.folderId != folderId }.forEach { save(it.copy(folderId = folderId)) }
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun setFavorite(id: String, favorite: Boolean) {
