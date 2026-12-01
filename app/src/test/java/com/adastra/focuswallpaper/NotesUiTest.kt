@@ -5,7 +5,9 @@ import android.content.Context
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +50,85 @@ class NotesUiTest {
         assertTrue("Missing dialog item: $label", index >= 0)
         assertTrue(dialog.listView.performItemClick(null, index, index.toLong()))
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun searchRecent(root: View, query: String, fromKeyboard: Boolean = false) {
+        tagged(root, "notes:search").performClick()
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()
+        val input = tagged(dialog.window!!.decorView, "notes:search-input") as EditText
+        input.setText(query)
+        if (fromKeyboard) {
+            input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+        } else {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(dialog.isShowing)
+    }
+
+    @Test fun recentSearchMatchesTitlesAndFullBodiesAcrossActiveFolders() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val root = activity.window.decorView
+        withRepository(activity) { repo ->
+            val folder = NoteFolder(id = "work", name = "프로젝트")
+            val trashedFolder = NoteFolder(id = "trashed", name = "이전 프로젝트", deletedAt = 9)
+            repo.saveFolder(folder)
+            repo.saveFolder(trashedFolder)
+            listOf(
+                Note(id = "title", title = "Apollo 계획", updatedAt = 30),
+                Note(id = "body", title = "회의", body = "앞부분".repeat(80) + " APOLLO", updatedAt = 20,
+                    folderId = folder.id, isFavorite = true),
+                Note(id = "other", title = "일반 메모", updatedAt = 40),
+                Note(id = "removed", title = "Apollo", deletedAt = 5),
+                Note(id = "hidden", title = "Apollo", folderId = trashedFolder.id),
+                Note(id = "dated", title = "Apollo", schedule = NoteSchedule(LocalDate.of(2026, 12, 1)))
+            ).forEach { repo.save(it) }
+
+            tagged(root, "nav:notes").performClick()
+            searchRecent(root, "  apollo  ", fromKeyboard = true)
+            assertEquals(listOf("body", "title"), rowOrder(root, "body"))
+            assertEquals("apollo", (tagged(root, "notes:search-query") as TextView).text.toString())
+            tagged(root, "notes:memo:body").performClick()
+            assertEquals("body", shadowOf(activity).nextStartedActivity.getStringExtra("noteId"))
+
+            searchRecent(root, "찾을 수 없는 내용")
+            assertEquals("검색 결과가 없습니다", (tagged(root, "notes:empty") as TextView).text.toString())
+            tagged(root, "notes:search-clear").performClick()
+            assertEquals(listOf("body", "other", "title"), rowOrder(root, "other"))
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun recentSearchStaysOnRecentThroughSelectionAndRecreation() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        var root = activity.window.decorView
+        Store(activity).showCalendarInNotes = true
+        withRepository(activity) { repo ->
+            repo.save(Note(id = "match", title = "회의 메모"))
+            repo.save(Note(id = "other", title = "독서 기록"))
+        }
+        tagged(root, "nav:notes").performClick()
+        searchRecent(root, "회의")
+        controller.recreate()
+        root = controller.get().window.decorView
+        assertEquals(listOf("match"), rowOrder(root, "match"))
+
+        tagged(root, "notes:select").performClick()
+        assertTrue(tagged(root, "notes:checked:match").performClick())
+        assertNull(root.findViewWithTag<View>("notes:checked:other"))
+        tagged(root, "notes:selection-cancel").performClick()
+        assertEquals(listOf("match"), rowOrder(root, "match"))
+
+        tagged(root, "notes:view:folders").performClick()
+        assertNull(root.findViewWithTag<View>("notes:search"))
+        tagged(root, "notes:calendar-folder").performClick()
+        assertNull(root.findViewWithTag<View>("notes:search"))
+        tagged(root, "notes:view:recent").performClick()
+        assertNull(root.findViewWithTag<View>("notes:search-query"))
+        tagged(root, "notes:memo:other")
+        controller.pause().stop().destroy()
     }
 
     @Test fun favoritesStayAboveNewerMemosInRecentAndUnpinningRestoresDateOrder() {

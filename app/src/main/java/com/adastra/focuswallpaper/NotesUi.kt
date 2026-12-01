@@ -11,6 +11,8 @@ import android.text.InputFilter
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -26,6 +28,7 @@ class NotesUi(
     var browseFolders = false
     var folderId: String? = null
     var calendarOpen = false
+    var searchQuery = ""
     var selecting = false
         private set
     private val selectedMemoIds = linkedSetOf<String>()
@@ -56,7 +59,10 @@ class NotesUi(
         val memos = when {
             showingCalendar -> repo.notes()
             browseFolders -> repo.ordinaryNotesInFolder(folderId)
-            else -> repo.ordinaryNotes().sortedByDescending { it.isFavorite }
+            else -> repo.ordinaryNotes().asSequence().filter { note ->
+                searchQuery.isEmpty() || note.title.contains(searchQuery, ignoreCase = true) ||
+                    note.body.contains(searchQuery, ignoreCase = true)
+            }.sortedByDescending { it.isFavorite }.toList()
         }
         if (showingCalendar) clearSelection()
         if (selecting) selectedMemoIds.retainAll(memos.mapTo(HashSet()) { it.id })
@@ -68,6 +74,7 @@ class NotesUi(
                     if (!selected) {
                         clearSelection()
                         browseFolders = key == "folders"
+                        if (browseFolders) searchQuery = ""
                         refresh(resetScroll = true)
                     }
                 }.apply {
@@ -75,6 +82,13 @@ class NotesUi(
                     isSelected = selected
                     if (selected) setTextColor(ui.accent)
                 }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            if (!selecting && !browseFolders) {
+                addView(ui.icon(R.drawable.ic_search, "최근 메모 검색", ::showSearch).apply {
+                    tag = "notes:search"
+                    minimumWidth = ui.dp(44)
+                    minimumHeight = ui.dp(44)
+                })
             }
             if (!selecting && !showingCalendar && memos.isNotEmpty()) {
                 addView(ui.button("선택") { selecting = true; refresh() }.apply {
@@ -85,13 +99,62 @@ class NotesUi(
         }
 
         if (!browseFolders) {
-            renderMemos(parent, memos, folders, "메모가 없습니다", recent = true)
+            if (searchQuery.isNotEmpty()) renderSearchFilter(parent)
+            val empty = if (searchQuery.isEmpty()) "메모가 없습니다" else "검색 결과가 없습니다"
+            renderMemos(parent, memos, folders, empty, recent = true)
         } else if (calendarOpen) {
             renderFolderHeading(parent, "캘린더 메모", { back() })
             renderMemos(parent, memos, folders, "캘린더 메모가 없습니다")
         } else {
             renderFolder(parent, folders, memos)
         }
+    }
+
+    private fun showSearch() {
+        val input = EditText(activity).apply {
+            tag = "notes:search-input"
+            hint = "제목·내용 검색"
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(8))
+            setText(searchQuery)
+            setSelection(text.length)
+        }
+        val dialog = AlertDialog.Builder(activity).setTitle("최근 메모 검색").setView(input)
+            .setNegativeButton("취소", null)
+            .setPositiveButton("검색") { _, _ -> applySearch(input.text.toString()) }.create()
+        input.setOnEditorActionListener { _, action, _ ->
+            if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+            applySearch(input.text.toString())
+            dialog.dismiss()
+            true
+        }
+        input.requestFocus()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.show()
+    }
+
+    private fun renderSearchFilter(parent: LinearLayout) {
+        ui.row(parent).apply {
+            addView(ui.text(searchQuery).apply {
+                tag = "notes:search-query"
+                contentDescription = "검색어 $searchQuery"
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (!selecting) addView(ui.button("×") { applySearch("") }.apply {
+                tag = "notes:search-clear"
+                contentDescription = "검색 지우기"
+                textSize = 22f
+                minimumWidth = ui.dp(44)
+                minimumHeight = ui.dp(44)
+            })
+        }
+    }
+
+    private fun applySearch(value: String) {
+        searchQuery = value.trim()
+        refresh(resetScroll = true)
     }
 
     fun renderSelectionToolbar(parent: LinearLayout) {
@@ -194,7 +257,11 @@ class NotesUi(
             refresh()
             return true
         }
-        if (!browseFolders) return false
+        if (!browseFolders) {
+            if (searchQuery.isEmpty()) return false
+            applySearch("")
+            return true
+        }
         if (calendarOpen) {
             calendarOpen = false
         } else {
