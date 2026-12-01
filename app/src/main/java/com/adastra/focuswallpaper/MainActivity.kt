@@ -88,6 +88,7 @@ class MainActivity : Activity() {
             if (!newSession) {
                 folderId = savedInstanceState?.getString("notesFolderId")
                 calendarOpen = savedInstanceState?.getBoolean("notesCalendarOpen") == true
+                searchQuery = savedInstanceState?.getString("notesSearchQuery").orEmpty()
                 restoreSelection(savedInstanceState?.getBoolean("notesSelecting") == true,
                     savedInstanceState?.getStringArrayList("notesSelectedMemoIds").orEmpty())
             }
@@ -886,6 +887,7 @@ class MainActivity : Activity() {
         outState.putString("calendarFilter", calendarUi.filter); outState.putString("trashKind", trashKind)
         outState.putBoolean("notesBrowseFolders", notesUi.browseFolders); outState.putString("notesFolderId", notesUi.folderId)
         outState.putBoolean("notesCalendarOpen", notesUi.calendarOpen)
+        outState.putString("notesSearchQuery", notesUi.searchQuery)
         outState.putBoolean("notesSelecting", notesUi.selecting); outState.putStringArrayList("notesSelectedMemoIds", notesUi.selectedMemos())
         outState.putBoolean("otherSettingsExpanded", otherSettingsExpanded)
         super.onSaveInstanceState(outState) }
