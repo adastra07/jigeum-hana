@@ -122,6 +122,8 @@ class OtherSettingsTest {
         assertFalse(store.completedTasksLast);assertEquals(tasks,store.tasks())
         assertEquals(StartupSelection.FIRST,store.checklistStartMode);assertEquals(StartupSelection.LAST,store.calendarStartMode);assertEquals(NOTE_UNCATEGORIZED,store.lastCalendarCategory)
         assertEquals(listOf("a","b","c"),TaskOrder.visible(store.tasks(),DEFAULT_CATEGORY,store.completedTasksLast).map { it.id })
+        SQLiteDatabase.deleteDatabase(file)
+        BackupDatabase.write(context, file, snapshot.copy(notes = null))
         val db=SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READWRITE)
         db.execSQL("ALTER TABLE app_settings RENAME TO extended_settings")
         db.execSQL("CREATE TABLE app_settings AS SELECT id,default_focus_mode,font_step,last_minutes,last_stopwatch,wallpaper_enabled,wallpaper_color_argb FROM extended_settings")

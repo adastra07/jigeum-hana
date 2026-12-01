@@ -37,25 +37,91 @@ class BackupImporterTest {
         store.saveCategories(listOf(TaskCategory("other", "먼저"), TaskCategory(DEFAULT_CATEGORY, "나중")))
         store.saveTasks(listOf(Task("watch", "시간", stopwatch = true, stopwatchMs = 123456), Task("trash", "삭제", categoryId = "other", deletedAt = 12)))
         store.presets = listOf(0, 20, 180); store.fontStep = 8; store.wallpaperEnabled = false
+        store.showCalendarInNotes = true
+        store.notesStartView = "folders"
         store.selected = "watch"; store.category = "other"
         store.timer = TimerState(status = "paused", taskId = "watch", title = "시간", mode = "stopwatch", elapsedMs = 123456)
         val repo = NoteRepository(context)
         repo.saveCategory(NoteCategory("new", "분류", 123))
         val note = Note("note", "제목", "본문\n'한글'", "new", NoteSchedule(LocalDate.of(2026,11,24)), deletedAt = 123)
         repo.save(note)
+        val parent = NoteFolder(id = "z-parent", name = "상위")
+        val child = NoteFolder(id = "a-child", name = "하위", parentId = parent.id)
+        val hiddenParent = NoteFolder(id = "z-hidden", name = "삭제한 폴더", deletedAt = 567)
+        val hiddenChild = NoteFolder(id = "a-hidden", name = "함께 숨긴 폴더", parentId = hiddenParent.id)
+        val deletedChild = NoteFolder(id = "deleted-child", name = "먼저 삭제한 폴더", parentId = hiddenChild.id, deletedAt = 345)
+        val folders = listOf(parent, child, hiddenParent, hiddenChild, deletedChild)
+        folders.forEach { repo.saveFolder(it) }
+        val memo = Note(id = "memo", title = "폴더 메모", body = "본문\n'한글'", folderId = child.id, isFavorite = true)
+        val hiddenMemo = Note(id = "hidden-memo", title = "폴더에 남은 메모", folderId = hiddenChild.id, isFavorite = true)
+        val memoTrash = Note(id = "memo-trash", title = "먼저 삭제한 메모", folderId = hiddenChild.id, deletedAt = 456)
+        val memos = listOf(memo, hiddenMemo, memoTrash)
+        memos.forEach { repo.save(it) }
         val file = backup(); val snapshot = BackupImporter.read(context, file)
         store.saveTasks(listOf(Task(text = "임시"))); store.presets = listOf(1,2,3); store.fontStep = 0
+        store.showCalendarInNotes = false
+        store.notesStartView = "recent"
         repo.save(Note(id = "replace", title = "교체", schedule = NoteSchedule(LocalDate.now())))
-        repo.save(Note(id = "ordinary", title = "일반 노트"))
+        val otherFolder = NoteFolder(id = "other-folder", name = "교체할 폴더")
+        repo.saveFolder(otherFolder)
+        repo.save(Note(id = "ordinary", title = "교체할 메모", folderId = otherFolder.id))
         BackupImporter.restore(context, snapshot)
         assertEquals(snapshot.tasks, store.tasks()); assertEquals(snapshot.taskCategories, store.categories())
         assertEquals(snapshot.presets, store.presets); assertEquals(8, store.fontStep); assertFalse(store.wallpaperEnabled)
-        assertEquals(note, repo.get("note")); assertNull(repo.get("replace")); assertNotNull(repo.get("ordinary"))
+        assertEquals(note, repo.get("note")); assertNull(repo.get("replace")); assertNull(repo.get("ordinary"))
         assertEquals(snapshot.calendarCategories, repo.categories())
+        assertEquals(folders.toSet(), repo.folders(includeTrash = true).toSet())
+        assertEquals(memos.toSet(), repo.ordinaryNotes(includeTrash = true).toSet())
+        assertEquals(listOf(memo), repo.ordinaryNotes())
+        assertTrue(store.showCalendarInNotes)
+        assertEquals("folders", store.notesStartView)
         assertEquals("paused", store.timer.status); assertEquals(123456L, store.timer.elapsedMs); assertEquals(0L, store.timer.startedAt)
         assertEquals("watch", store.selected); assertEquals("other", store.category)
         assertFalse(File(context.filesDir,"import-undo.json").exists())
         repo.close(); SQLiteDatabase.deleteDatabase(file)
+    }
+    @Test fun versionOneRestoreKeepsLiveMemoFoldersAndTrash() {
+        val storedTask = Task(id = "old-task", text = "이전 백업")
+        val store = Store(context)
+        store.saveTasks(listOf(storedTask))
+        val file = backup(BackupSnapshot.capture(context).copy(notes = null))
+        val snapshot = BackupImporter.read(context, file)
+        assertNull(snapshot.notes)
+
+        store.saveTasks(listOf(Task(text = "교체할 할 일")))
+        val repo = NoteRepository(context)
+        val folder = NoteFolder(id = "folder", name = "현재 폴더")
+        repo.saveFolder(folder)
+        val memo = Note(id = "memo", title = "현재 메모", folderId = folder.id, isFavorite = true)
+        val trash = Note(id = "memo-trash", title = "휴지통 메모", folderId = folder.id, deletedAt = 456)
+        repo.save(memo)
+        repo.save(trash)
+        BackupImporter.restore(context, snapshot)
+        assertEquals(listOf(storedTask), store.tasks())
+        assertEquals(listOf(folder), repo.folders())
+        assertEquals(setOf(memo, trash), repo.ordinaryNotes(includeTrash = true).toSet())
+        assertFalse(store.showCalendarInNotes)
+        assertEquals("recent", store.notesStartView)
+        repo.close()
+        SQLiteDatabase.deleteDatabase(file)
+    }
+    @Test fun versionTwoRejectsCyclesAndOverlappingMemoIds() {
+        val cycle = backup()
+        SQLiteDatabase.openDatabase(cycle.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("INSERT INTO note_folders VALUES ('first','첫째',NULL,0),('second','둘째','first',0)")
+            db.execSQL("UPDATE note_folders SET parent_id='second' WHERE id='first'")
+            db.rawQuery("PRAGMA foreign_key_check", null).use { assertFalse(it.moveToFirst()) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { BackupImporter.read(context, cycle) }
+        SQLiteDatabase.deleteDatabase(cycle)
+
+        val overlap = backup()
+        SQLiteDatabase.openDatabase(overlap.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("INSERT INTO ordinary_notes VALUES ('same','메모','',NULL,0,0,0,'plain',0)")
+            db.execSQL("INSERT INTO calendar_entries VALUES ('same','일정','','uncategorized','2026-11-24','2026-11-24',NULL,NULL,0,0,0,'plain')")
+        }
+        assertThrows(IllegalArgumentException::class.java) { BackupImporter.read(context, overlap) }
+        SQLiteDatabase.deleteDatabase(overlap)
     }
     @Test fun invalidFilesAreRejectedBeforeAnyDataChanges() {
         val store = Store(context); store.saveTasks(listOf(Task(text = "유지")))
@@ -97,11 +163,15 @@ class BackupImporterTest {
         repo.save(ordinary)
         val existing = Note(id="calendar",title="유지",schedule=NoteSchedule(LocalDate.now()))
         repo.save(existing)
-        val snapshot = BackupSnapshot.capture(context).copy(entries=listOf(ordinary.copy(schedule=NoteSchedule(LocalDate.now()))))
+        val snapshot = BackupSnapshot.capture(context).copy(entries=listOf(ordinary.copy(schedule=NoteSchedule(LocalDate.now()))), notes = null)
         val before = context.getSharedPreferences("focus",0).all.toMap()
         assertThrows(IllegalArgumentException::class.java) { BackupImporter.restore(context,snapshot) }
         assertEquals(ordinary,repo.get("conflict")); assertEquals(existing,repo.get("calendar"))
         assertEquals(before,context.getSharedPreferences("focus",0).all)
+        val invalidV2 = snapshot.copy(notes = BackupNotes(emptyList(), listOf(ordinary)))
+        assertThrows(IllegalArgumentException::class.java) { BackupImporter.restore(context, invalidV2) }
+        assertEquals(ordinary, repo.get("conflict")); assertEquals(existing, repo.get("calendar"))
+        assertEquals(before, context.getSharedPreferences("focus", 0).all)
         repo.close()
     }
     @Test fun interruptedPreferenceCommitRecoversAndCompletedCommitIsKept() {

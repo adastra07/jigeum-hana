@@ -8,12 +8,31 @@ import android.provider.Settings
 import org.json.JSONArray
 import java.io.File
 
+data class BackupNotes(val folders: List<NoteFolder>, val memos: List<Note>) {
+    internal fun foldersParentFirst(): List<NoteFolder> {
+        require(folders.map { it.id }.toSet().size == folders.size) { "Duplicate folder ID" }
+        val children = folders.groupBy { it.parentId }
+        val ordered = buildList<NoteFolder> {
+            addAll(children[null].orEmpty())
+            var index = 0
+            while (index < size) {
+                addAll(children[get(index).id].orEmpty())
+                index++
+            }
+        }
+        require(ordered.size == folders.size) { "Missing parent or folder cycle" }
+        return ordered
+    }
+}
+
 /** Immutable point-in-time values, independent from the live preferences/database afterwards. */
 data class BackupSnapshot(
     val createdAt: Long, val appVersion: String,
     val taskCategories: List<TaskCategory>, val tasks: List<Task>,
     val calendarCategories: List<NoteCategory>, val entries: List<Note>,
-    val settings: Map<String, Any>, val presets: List<Int>, val focus: Map<String, Any?>
+    val settings: Map<String, Any>, val presets: List<Int>, val focus: Map<String, Any?>,
+    /** Format 1 omits this collection. Format 2 can contain an empty collection. */
+    val notes: BackupNotes? = null
 ) {
     companion object {
         fun capture(context: Context): BackupSnapshot {
@@ -38,12 +57,14 @@ data class BackupSnapshot(
             val repo = NoteRepository(context)
             val calendarCategories: List<NoteCategory>
             val entries: List<Note>
+            val notes: BackupNotes
             try {
                 val db = repo.readableDatabase
                 db.beginTransactionNonExclusive()
                 try {
                     calendarCategories = repo.categories()
                     entries = repo.notes(includeTrash = true)
+                    notes = BackupNotes(repo.folders(includeTrash = true), repo.ordinaryNotes(includeTrash = true))
                     db.setTransactionSuccessful()
                 } finally { db.endTransaction() }
             } finally { repo.close() }
@@ -61,6 +82,8 @@ data class BackupSnapshot(
                     "wallpaper_enabled" to store.wallpaperEnabled, "wallpaper_color_argb" to store.wallpaperColor,
                     "calendar_hide_uncategorized" to store.hideCalendarUncategorized,
                     "completed_tasks_last" to store.completedTasksLast,
+                    "show_calendar_in_notes" to store.showCalendarInNotes,
+                    "notes_start_view" to store.notesStartView,
                     "checklist_start_mode" to store.checklistStartMode, "calendar_start_mode" to store.calendarStartMode,
                     "last_calendar_category_id" to store.lastCalendarCategory.takeIf { id -> calendarCategories.any { it.id == id } }.orEmpty()),
                 store.presets.toList(), mapOf(
@@ -68,13 +91,14 @@ data class BackupSnapshot(
                     "selected_category_id" to store.category.takeIf { id -> categories.any { it.id == id } }.orEmpty().ifEmpty { DEFAULT_CATEGORY },
                     "timer_task_id" to timer.taskId.takeIf { it in ids }, "title" to timer.title,
                     "mode" to timer.mode, "status" to status, "was_running" to (timer.status == "running"),
-                    "remaining_ms" to remaining, "elapsed_ms" to elapsed))
+                    "remaining_ms" to remaining, "elapsed_ms" to elapsed), notes)
         }
     }
 }
 
 object BackupDatabase {
-    const val SCHEMA_VERSION = 1
+    const val LEGACY_SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
     const val APPLICATION_ID = 0x4a484e41
     private fun values(fields: Map<String, Any?>) = ContentValues().apply {
         fields.forEach { (key, value) -> when (value) {
@@ -88,6 +112,12 @@ object BackupDatabase {
     }
     fun write(context: Context, file: File, snapshot: BackupSnapshot) {
         require(!file.exists() || file.length() == 0L) { "Backup destination is not empty" }
+        val notes = snapshot.notes
+        val schemaVersion = if (notes == null) LEGACY_SCHEMA_VERSION else SCHEMA_VERSION
+        if (notes != null) {
+            val calendarIds = snapshot.entries.map { it.id }.toSet()
+            require(notes.memos.none { it.id in calendarIds }) { "Duplicate memo and calendar entry ID" }
+        }
         val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
         try {
             db.disableWriteAheadLogging()
@@ -95,12 +125,16 @@ object BackupDatabase {
             db.setForeignKeyConstraintsEnabled(true)
             db.beginTransaction()
             try {
-                context.assets.open("backup-schema-v1.sql").bufferedReader().use { it.readText() }.split(';')
-                    .map { it.trim() }.filter { it.isNotEmpty() }.forEach { db.execSQL(it) }
-                db.version = SCHEMA_VERSION
+                fun applySchema(asset: String) {
+                    context.assets.open(asset).bufferedReader().use { it.readText() }.split(';')
+                        .map { it.trim() }.filter { it.isNotEmpty() }.forEach { db.execSQL(it) }
+                }
+                applySchema("backup-schema-v1.sql")
+                if (notes != null) applySchema("backup-schema-v2-extension.sql")
+                db.version = schemaVersion
                 db.execSQL("PRAGMA application_id=$APPLICATION_ID")
                 fun insert(table: String, fields: Map<String, Any?>) { db.insertOrThrow(table, null, values(fields)) }
-                insert("backup_info", mapOf("id" to 1, "format" to "jigeum-hana", "schema_version" to SCHEMA_VERSION,
+                insert("backup_info", mapOf("id" to 1, "format" to "jigeum-hana", "schema_version" to schemaVersion,
                     "app_version" to snapshot.appVersion, "created_at_epoch_ms" to snapshot.createdAt))
                 snapshot.taskCategories.forEachIndexed { i, c -> insert("task_categories", mapOf("id" to c.id, "name" to c.name, "position" to i)) }
                 snapshot.tasks.forEachIndexed { i, t -> insert("tasks", mapOf("id" to t.id, "title" to t.text, "category_id" to t.categoryId,
@@ -109,12 +143,27 @@ object BackupDatabase {
                 snapshot.calendarCategories.forEachIndexed { i, c -> insert("calendar_categories", mapOf("id" to c.id, "name" to c.name, "color_argb" to c.color, "position" to i)) }
                 snapshot.entries.forEach { n ->
                     val s = requireNotNull(n.schedule)
-                    require(s.isValid())
+                    require(s.isValid() && n.folderId == null && !n.isFavorite)
                     insert("calendar_entries", mapOf("id" to n.id, "title" to n.title, "body" to n.body, "category_id" to n.categoryId,
                         "start_date" to s.start.toString(), "end_date" to s.end.toString(), "start_minute" to s.startMinute, "end_minute" to s.endMinute,
                         "deleted_at_epoch_ms" to n.deletedAt, "created_at_epoch_ms" to n.createdAt, "updated_at_epoch_ms" to n.updatedAt, "body_format" to n.bodyFormat))
                 }
-                insert("app_settings", snapshot.settings + ("id" to 1))
+                if (notes != null) {
+                    notes.foldersParentFirst().forEach { folder ->
+                        require(folder.id.isNotBlank() && folder.name.isNotBlank())
+                        insert("note_folders", mapOf("id" to folder.id, "name" to folder.name,
+                            "parent_id" to folder.parentId, "deleted_at_epoch_ms" to folder.deletedAt))
+                    }
+                    notes.memos.forEach { memo ->
+                        require(memo.id.isNotBlank() && memo.schedule == null && memo.bodyFormat == "plain")
+                        insert("ordinary_notes", mapOf("id" to memo.id, "title" to memo.title, "body" to memo.body,
+                            "folder_id" to memo.folderId, "deleted_at_epoch_ms" to memo.deletedAt,
+                            "created_at_epoch_ms" to memo.createdAt, "updated_at_epoch_ms" to memo.updatedAt,
+                            "body_format" to memo.bodyFormat, "is_favorite" to memo.isFavorite))
+                    }
+                }
+                val settings = if (notes == null) snapshot.settings - listOf("show_calendar_in_notes", "notes_start_view") else snapshot.settings
+                insert("app_settings", settings + ("id" to 1))
                 require(snapshot.presets.size == 3)
                 snapshot.presets.forEachIndexed { i, m -> insert("focus_presets", mapOf("position" to i, "minutes" to m)) }
                 insert("focus_state", snapshot.focus + ("id" to 1))

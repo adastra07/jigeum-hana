@@ -34,10 +34,11 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private lateinit var noteRepository: NoteRepository
     private lateinit var calendarUi: CalendarUi
+    private lateinit var notesUi: NotesUi
     private var trashKind = "tasks"
     private lateinit var page: LinearLayout
     private lateinit var pageScroll: ScrollView
-    private lateinit var calendarAddButton: ImageButton
+    private lateinit var pageAddButton: ImageButton
     private lateinit var heading: TextView
     private lateinit var timerPanel: LinearLayout
     private lateinit var focus: TextView
@@ -76,6 +77,18 @@ class MainActivity : Activity() {
         savedInstanceState?.getString("calendarDate")?.let { calendarUi.selectedDate = java.time.LocalDate.parse(it) }
         val firstInProcess = (application as? JigeumApplication)?.consumeFirstMainActivity() ?: (savedInstanceState == null)
         val newSession = firstInProcess || savedInstanceState == null
+        notesUi = NotesUi(this, noteRepository, store) { resetScroll ->
+            if (!isDestroyed) {
+                renderPage()
+                if (resetScroll) pageScroll.scrollTo(0, 0)
+            }
+        }.apply {
+            browseFolders = if (newSession) store.notesStartView == "folders" else savedInstanceState?.getBoolean("notesBrowseFolders") == true
+            if (!newSession) {
+                folderId = savedInstanceState?.getString("notesFolderId")
+                calendarOpen = savedInstanceState?.getBoolean("notesCalendarOpen") == true
+            }
+        }
         if (newSession) {
             store.category = StartupSelection.resolve(store.checklistStartMode, DEFAULT_CATEGORY, store.categories().map { it.id }, store.category)
             val calendarIds = listOf("") + noteRepository.categories()
@@ -119,15 +132,15 @@ class MainActivity : Activity() {
         pageScroll = ScrollView(this).apply { isFillViewport = true; addView(page) }
         val contentFrame = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
         contentFrame.addView(pageScroll, FrameLayout.LayoutParams(-1, -1))
-        calendarAddButton = ImageButton(this).apply {
-            contentDescription = "일정 추가"; setImageResource(R.drawable.ic_add); setColorFilter(Color.WHITE)
+        pageAddButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_add); setColorFilter(Color.WHITE)
             val circle = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent) }
             val mask = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
             background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), circle, mask)
             setPadding(dp(16), dp(16), dp(16), dp(16)); elevation = dp(4).toFloat(); stateListAnimator = null
-            setOnClickListener { calendarUi.addMemo() }
+            setOnClickListener { if (screen == "calendar") calendarUi.addMemo() else if (screen == "notes") notesUi.addMemo() }
         }
-        contentFrame.addView(calendarAddButton, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
+        contentFrame.addView(pageAddButton, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
             setMargins(dp(16), dp(16), dp(20), dp(16))
         })
         root.addView(contentFrame, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -141,8 +154,10 @@ class MainActivity : Activity() {
             }
         }
         root.addView(View(this).apply { setBackgroundColor(Color.rgb(229, 232, 229)) }, LinearLayout.LayoutParams(-1, dp(1)))
-        navigation = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.WHITE) }
-        root.addView(navigation, LinearLayout.LayoutParams(-1, dp(80)))
+        navigation = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.WHITE); minimumHeight = dp(80)
+        }
+        root.addView(navigation, LinearLayout.LayoutParams(-1, -2))
         buildNavigation()
         renderPage()
     }
@@ -184,25 +199,50 @@ class MainActivity : Activity() {
     }
     private fun renderPage() {
         page.removeAllViews()
-        calendarAddButton.visibility = if (screen == "calendar") View.VISIBLE else View.GONE
         heading.textSize = 26f
         heading.setPadding(dp(20), dp(12), dp(20), dp(16))
         calendarViewport = pageScroll.height
-        page.setPadding(dp(16), 0, dp(16), dp(if (screen == "calendar") 80 else 16))
-        heading.text = when (screen) { "calendar" -> "캘린더"; "trash" -> "휴지통"; "settings" -> "설정"; else -> "체크리스트" }
-        when (screen) { "calendar" -> calendarUi.render(page, pageScroll.height - page.paddingTop - page.paddingBottom); "trash" -> renderTrash(); "settings" -> renderSettings(); else -> renderTasks() }
+        page.setPadding(dp(16), 0, dp(16), dp(if (screen in listOf("calendar", "notes")) 80 else 16))
+        heading.text = when (screen) {
+            "calendar" -> "캘린더"
+            "notes" -> "노트"
+            "trash" -> "휴지통"
+            "settings" -> "설정"
+            else -> "체크리스트"
+        }
+        when (screen) {
+            "calendar" -> calendarUi.render(page, pageScroll.height - page.paddingTop - page.paddingBottom)
+            "notes" -> notesUi.render(page)
+            "trash" -> renderTrash()
+            "settings" -> renderSettings()
+            else -> renderTasks()
+        }
+        pageAddButton.contentDescription = if (screen == "calendar") "일정 추가" else "메모 추가"
+        pageAddButton.tag = if (screen == "calendar") "calendar:add-memo" else "notes:add-memo"
+        pageAddButton.visibility = if (screen == "calendar" || (screen == "notes" && notesUi.canAddMemo)) View.VISIBLE else View.GONE
         updateNavigation()
         fitTextControls(page)
         renderedSelection = store.selected
         updateFocus()
     }
     private fun buildNavigation() {
-        listOf(Triple("tasks", "체크리스트", R.drawable.ic_checklist), Triple("calendar", "캘린더", R.drawable.ic_calendar), Triple("trash", "휴지통", R.drawable.ic_trash), Triple("settings", "설정", R.drawable.ic_settings)).forEach { (id, label, resource) ->
+        listOf(
+            Triple("tasks", "체크리스트", R.drawable.ic_checklist),
+            Triple("calendar", "캘린더", R.drawable.ic_calendar),
+            Triple("notes", "노트", R.drawable.ic_note),
+            Triple("trash", "휴지통", R.drawable.ic_trash),
+            Triple("settings", "설정", R.drawable.ic_settings)
+        ).forEach { (id, label, resource) ->
             val item = column().apply {
                 tag = "nav:$id"; gravity = Gravity.CENTER; setPadding(dp(4), dp(10), dp(4), dp(6))
                 background = ripple(Color.WHITE); isClickable = true; isFocusable = true
                 contentDescription = label
-                setOnClickListener { if (screen != id) { screen = id; renderPage() } }
+                setOnClickListener {
+                    if (screen != id) {
+                        screen = id; renderPage()
+                        if (id == "notes") pageScroll.scrollTo(0, 0)
+                    }
+                }
             }
             item.addView(ImageView(this).apply {
                 tag = "nav-icon:$id"; setImageResource(resource)
@@ -281,7 +321,7 @@ class MainActivity : Activity() {
     }
     private fun renderTrash() {
         row(page).apply {
-            listOf("tasks" to "할 일", "calendar" to "캘린더").forEach { (kind, label) ->
+            listOf("tasks" to "할 일", "calendar" to "캘린더", "notes" to "노트").forEach { (kind, label) ->
                 addView(flat(label, if (kind == trashKind) soft else Color.TRANSPARENT, if (kind == trashKind) ink else muted) {
                     trashKind = kind; renderPage()
                 }.apply { tag = "trash:filter:$kind"; isSelected = kind == trashKind }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -289,6 +329,7 @@ class MainActivity : Activity() {
         }
         gap(page, 8)
         if (trashKind == "calendar") { calendarUi.renderTrash(page); return }
+        if (trashKind == "notes") { notesUi.renderTrash(page); return }
 
         val tasks = store.tasks().filter { it.deletedAt > 0 }.sortedByDescending { it.deletedAt }
         TrashUi(this).render(page, tasks.map { task ->
@@ -315,7 +356,7 @@ class MainActivity : Activity() {
         val count = store.tasks().count { it.deletedAt > 0 }
         if (count == 0) return
         AlertDialog.Builder(this).setTitle("휴지통을 비울까요?")
-            .setMessage("할 일 휴지통의 ${count}개 항목이 영구 삭제됩니다. 캘린더 휴지통은 유지합니다. 삭제한 항목은 복원할 수 없습니다.")
+            .setMessage("할 일 휴지통의 ${count}개 항목이 영구 삭제됩니다. 삭제한 항목은 복원할 수 없습니다.")
             .setNegativeButton("취소", null).setPositiveButton("비우기") { _, _ ->
                 store.saveTasks(TrashOperations.empty(store.tasks())); renderPage(); toast("휴지통을 비웠습니다")
             }.show().apply { getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(muted) }
@@ -597,8 +638,17 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> store.hideCalendarUncategorized = checked }
         }, LinearLayout.LayoutParams(-1, -2))
         details.addView(text("미분류 일정은 ‘모두’에서 볼 수 있습니다.", 11f, muted).apply { setPadding(dp(12), 0, dp(12), dp(6)) })
+        details.addView(Switch(this).apply {
+            tag = "settings:calendar-in-notes"; text = "노트에 캘린더 메모 폴더 표시"; textSize = 14f; setTextColor(ink)
+            minimumHeight = dp(42); setPadding(dp(12), dp(4), dp(12), dp(4))
+            thumbTintList = ColorStateList.valueOf(Color.rgb(175, 198, 181))
+            isChecked = store.showCalendarInNotes
+            setOnCheckedChangeListener { _, checked -> store.showCalendarInNotes = checked }
+        }, LinearLayout.LayoutParams(-1, -2))
         startupSelectionSettings(details, "체크리스트 시작 목록", "checklist", store.checklistStartMode) { store.checklistStartMode = it }
         startupSelectionSettings(details, "캘린더 시작 분류", "calendar", store.calendarStartMode) { store.calendarStartMode = it }
+        startupSelectionSettings(details, "노트 시작 화면", "notes", store.notesStartView,
+            listOf("recent" to "최근 메모", "folders" to "폴더")) { store.notesStartView = it }
         row(details).apply {
             addView(text("알림", 13f, muted).apply { setPadding(dp(12), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(flat("") { settingsInfo("notifications") }.apply {
@@ -615,12 +665,14 @@ class MainActivity : Activity() {
         }
         updateExpanded()
     }
-    private fun startupSelectionSettings(parent: LinearLayout, title: String, key: String, selectedMode: String, save: (String) -> Unit) {
+    private fun startupSelectionSettings(parent: LinearLayout, title: String, key: String, selectedMode: String,
+                                         options: List<Pair<String, String>> = listOf(StartupSelection.DEFAULT to "기본", StartupSelection.FIRST to "맨 왼쪽", StartupSelection.LAST to "이전 선택"),
+                                         save: (String) -> Unit) {
         gap(parent, 8)
         parent.addView(text(title, 13f, muted).apply { setPadding(dp(12), 0, dp(12), dp(4)) })
         val choices = row(parent)
         val buttons = mutableListOf<Pair<String, TextView>>()
-        listOf(StartupSelection.DEFAULT to "기본", StartupSelection.FIRST to "맨 왼쪽", StartupSelection.LAST to "이전 선택").forEachIndexed { index, (mode, label) ->
+        options.forEachIndexed { index, (mode, label) ->
             val button = flat(label) {}.apply {
                 tag = "settings:$key-start:$mode"; textSize = 13f; minimumHeight = dp(36)
                 setPadding(dp(4), dp(4), dp(4), dp(4)); isSelected = mode == selectedMode
@@ -635,7 +687,7 @@ class MainActivity : Activity() {
                     view.setTextColor(if (view.isSelected) accent else muted)
                 }
             }
-            choices.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index < 2) marginEnd = dp(4) })
+            choices.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index < options.lastIndex) marginEnd = dp(4) })
         }
     }
     private fun categoryOrderControls(parent: LinearLayout, categoryId: String) {
@@ -817,9 +869,15 @@ class MainActivity : Activity() {
     private fun openSettings(intent: Intent) { try { startActivity(intent) } catch (_: ActivityNotFoundException) { toast("휴대전화의 앱 설정에서 변경해 주세요.") } }
     override fun onResume() { super.onResume(); TimerEngine.sync(this); renderPage(); calendarUi.refreshDay(); handler.removeCallbacks(tick); handler.post(tick) }
     override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
+    @Deprecated("Deprecated in Java") override fun onBackPressed() {
+        if (screen == "notes" && notesUi.back()) return
+        super.onBackPressed()
+    }
     override fun onSaveInstanceState(outState: Bundle) { outState.putString("screen", screen)
         outState.putString("calendarMonth", calendarUi.month.toString()); outState.putString("calendarDate", calendarUi.selectedDate.toString())
         outState.putString("calendarFilter", calendarUi.filter); outState.putString("trashKind", trashKind)
+        outState.putBoolean("notesBrowseFolders", notesUi.browseFolders); outState.putString("notesFolderId", notesUi.folderId)
+        outState.putBoolean("notesCalendarOpen", notesUi.calendarOpen)
         outState.putBoolean("otherSettingsExpanded", otherSettingsExpanded)
         super.onSaveInstanceState(outState) }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

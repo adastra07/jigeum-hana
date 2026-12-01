@@ -6,7 +6,25 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** Separate additive database; existing checklist preferences and timer records are untouched. */
-class NoteRepository(context: Context) : SQLiteOpenHelper(context.applicationContext, "notes.db", null, 1) {
+class NoteRepository(context: Context) : SQLiteOpenHelper(context.applicationContext, "notes.db", null, 2) {
+    private companion object {
+        const val ACTIVE_FOLDER_IDS = """
+            WITH RECURSIVE active_folders(id) AS (
+                SELECT id FROM note_folders WHERE parent_id IS NULL AND deleted_at=0
+                UNION ALL
+                SELECT folders.id FROM note_folders folders
+                JOIN active_folders ON folders.parent_id=active_folders.id
+                WHERE folders.deleted_at=0
+            )
+            SELECT id FROM active_folders
+        """
+        const val ACTIVE_FOLDER_PARENT = "(parent_id IS NULL OR parent_id IN ($ACTIVE_FOLDER_IDS))"
+        const val ACTIVE_NOTE_FOLDER = "(folder_id IS NULL OR folder_id IN ($ACTIVE_FOLDER_IDS))"
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        db.setForeignKeyConstraintsEnabled(true)
+    }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE note_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, color INTEGER NOT NULL, position INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, payload TEXT NOT NULL, category_id TEXT NOT NULL, date_start TEXT, date_end TEXT, deleted_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
@@ -14,9 +32,109 @@ class NoteRepository(context: Context) : SQLiteOpenHelper(context.applicationCon
         db.insertOrThrow("note_categories", null, ContentValues().apply {
             put("id", NOTE_UNCATEGORIZED); put("name", "미분류"); put("color", 0xffc8d6ef.toInt()); put("position", 0)
         })
+        createFolders(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Unsupported note database migration: $oldVersion to $newVersion")
+        check(oldVersion == 1 && newVersion == 2) { "Unsupported note database migration: $oldVersion to $newVersion" }
+        createFolders(db)
+    }
+    private fun createFolders(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE note_folders (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                parent_id TEXT REFERENCES note_folders(id),
+                deleted_at INTEGER NOT NULL DEFAULT 0 CHECK(deleted_at>=0)
+            )
+        """.trimIndent())
+        db.execSQL("CREATE UNIQUE INDEX unique_folder_name ON note_folders(COALESCE(parent_id,''),name COLLATE NOCASE)")
+        db.execSQL("CREATE INDEX folders_by_parent ON note_folders(parent_id)")
+        db.execSQL("ALTER TABLE notes ADD COLUMN folder_id TEXT REFERENCES note_folders(id)")
+        db.execSQL("CREATE INDEX note_by_folder ON notes(folder_id)")
+    }
+
+    fun folders(includeTrash: Boolean = false): List<NoteFolder> = readFolders(
+        if (includeTrash) null else "id IN ($ACTIVE_FOLDER_IDS)"
+    )
+
+    private fun readFolders(selection: String?, args: Array<String>? = null): List<NoteFolder> = readableDatabase.query(
+        "note_folders", arrayOf("id", "name", "parent_id", "deleted_at"), selection, args,
+        null, null, "name COLLATE NOCASE,id"
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                add(NoteFolder(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getLong(3)))
+            }
+        }
+    }
+
+    private fun findFolder(id: String): NoteFolder? = readFolders("id=?", arrayOf(id)).singleOrNull()
+
+    fun saveFolder(folder: NoteFolder) {
+        require(folder.id.isNotBlank() && folder.name.isNotBlank() && folder.deletedAt >= 0)
+        val values = ContentValues().apply {
+            put("id", folder.id)
+            put("name", folder.name)
+            put("parent_id", folder.parentId)
+            put("deleted_at", folder.deletedAt)
+        }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val existing = findFolder(folder.id)
+            if (folder.parentId != existing?.parentId) {
+                val seen = mutableSetOf(folder.id)
+                var parentId = folder.parentId
+                while (parentId != null) {
+                    require(seen.add(parentId)) { "Folder hierarchy has a cycle" }
+                    val parent = requireNotNull(findFolder(parentId)) { "Missing parent folder" }
+                    if (existing == null) break
+                    parentId = parent.parentId
+                }
+            }
+            if (existing == null) {
+                db.insertOrThrow("note_folders", null, values)
+            } else {
+                db.update("note_folders", values, "id=?", arrayOf(folder.id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun trashFolder(id: String, now: Long) {
+        val values = ContentValues().apply { put("deleted_at", now.coerceAtLeast(1)) }
+        writableDatabase.update("note_folders", values, "id=? AND deleted_at=0 AND $ACTIVE_FOLDER_PARENT", arrayOf(id))
+    }
+
+    fun restoreFolder(id: String) {
+        val values = ContentValues().apply { put("deleted_at", 0) }
+        writableDatabase.update("note_folders", values, "id=? AND deleted_at>0 AND $ACTIVE_FOLDER_PARENT", arrayOf(id))
+    }
+
+    fun permanentlyDeleteFolder(id: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            deleteFolderTrees(db, "id=? AND deleted_at>0 AND $ACTIVE_FOLDER_PARENT", arrayOf(id))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun deleteFolderTrees(db: SQLiteDatabase, rootSelection: String, args: Array<String>? = null) {
+        val folderIds = """
+            WITH RECURSIVE folder_tree(id) AS (
+                SELECT id FROM note_folders WHERE $rootSelection
+                UNION
+                SELECT folders.id FROM note_folders folders JOIN folder_tree ON folders.parent_id=folder_tree.id
+            )
+            SELECT id FROM folder_tree
+        """.trimIndent()
+        db.delete("notes", "date_start IS NULL AND folder_id IN ($folderIds)", args)
+        db.delete("note_folders", "id IN ($folderIds)", args)
     }
     fun categories(): List<NoteCategory> = readableDatabase.rawQuery("SELECT id,name,color FROM note_categories ORDER BY position,id", null).use { c ->
         buildList { while (c.moveToNext()) add(NoteCategory(c.getString(0), c.getString(1), c.getInt(2))) }
@@ -45,7 +163,7 @@ class NoteRepository(context: Context) : SQLiteOpenHelper(context.applicationCon
         require(id != NOTE_UNCATEGORIZED)
         val db = writableDatabase; db.beginTransaction()
         try {
-            notes(includeTrash = true, calendarOnly = false).filter { it.categoryId == id }.forEach { save(it.copy(categoryId = NOTE_UNCATEGORIZED)) }
+            notes(includeTrash = true).filter { it.categoryId == id }.forEach { save(it.copy(categoryId = NOTE_UNCATEGORIZED)) }
             db.delete("note_categories", "id=?", arrayOf(id)); db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -53,23 +171,68 @@ class NoteRepository(context: Context) : SQLiteOpenHelper(context.applicationCon
         val clauses = mutableListOf<String>()
         if (!includeTrash) clauses.add("deleted_at=0")
         if (calendarOnly) clauses.add("date_start IS NOT NULL")
-        val where = if (clauses.isEmpty()) "" else " WHERE " + clauses.joinToString(" AND ")
-        return readableDatabase.rawQuery("SELECT payload FROM notes$where ORDER BY updated_at DESC,id", null).use { c ->
-            buildList { while (c.moveToNext()) add(NoteCodec.decode(c.getString(0))) }
+        return readNotes(clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND "))
+    }
+
+    fun ordinaryNotes(includeTrash: Boolean = false): List<Note> = readNotes(
+        if (includeTrash) "date_start IS NULL" else "date_start IS NULL AND deleted_at=0 AND $ACTIVE_NOTE_FOLDER"
+    )
+
+    fun ordinaryNotesInFolder(folderId: String?): List<Note> {
+        val inFolder = if (folderId == null) "folder_id IS NULL" else "folder_id=? AND $ACTIVE_NOTE_FOLDER"
+        return readNotes("date_start IS NULL AND deleted_at=0 AND $inFolder", folderId?.let { arrayOf(it) })
+    }
+
+    fun setFavorite(id: String, favorite: Boolean) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val note = readNotes("id=? AND date_start IS NULL AND deleted_at=0 AND $ACTIVE_NOTE_FOLDER", arrayOf(id)).singleOrNull()
+            if (note != null && note.isFavorite != favorite) save(note.copy(isFavorite = favorite))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
+    }
+
+    private fun readNotes(selection: String?, args: Array<String>? = null): List<Note> = readableDatabase.query(
+        "notes", arrayOf("payload"), selection, args, null, null, "updated_at DESC,id"
+    ).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(NoteCodec.decode(cursor.getString(0))) }
     }
     fun get(id: String): Note? = readableDatabase.rawQuery("SELECT payload FROM notes WHERE id=?", arrayOf(id)).use { c ->
         if (c.moveToFirst()) NoteCodec.decode(c.getString(0)) else null
     }
     fun save(note: Note) {
         require(note.schedule?.isValid() != false)
+        require(note.schedule == null || (note.folderId == null && !note.isFavorite))
         val values = ContentValues().apply {
             put("id", note.id); put("payload", NoteCodec.encode(note)); put("category_id", note.categoryId)
             put("date_start", note.schedule?.start?.toString()); put("date_end", note.schedule?.end?.toString())
             put("deleted_at", note.deletedAt); put("updated_at", note.updatedAt)
+            put("folder_id", note.folderId)
         }
-        writableDatabase.insertWithOnConflict("notes", null, values, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) }
+        val db = writableDatabase
+        val datedCondition = if (note.schedule == null) "date_start IS NULL" else "date_start IS NOT NULL"
+        if (db.update("notes", values, "id=? AND $datedCondition", arrayOf(note.id)) == 0) {
+            db.insertOrThrow("notes", null, values)
+        }
     }
     fun permanentlyDelete(id: String) { writableDatabase.delete("notes", "id=? AND deleted_at>0 AND date_start IS NOT NULL", arrayOf(id)) }
     fun emptyCalendarTrash() { writableDatabase.delete("notes", "deleted_at>0 AND date_start IS NOT NULL", null) }
+    fun permanentlyDeleteOrdinary(id: String) {
+        writableDatabase.delete("notes", "id=? AND deleted_at>0 AND date_start IS NULL AND $ACTIVE_NOTE_FOLDER", arrayOf(id))
+    }
+
+    fun emptyOrdinaryTrash() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            deleteFolderTrees(db, "deleted_at>0")
+            db.delete("notes", "deleted_at>0 AND date_start IS NULL", null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
 }
