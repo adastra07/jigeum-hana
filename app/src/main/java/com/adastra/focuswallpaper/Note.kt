@@ -7,6 +7,10 @@ import java.util.UUID
 
 const val NOTE_UNCATEGORIZED = "uncategorized"
 data class NoteCategory(val id: String = UUID.randomUUID().toString(), val name: String, val color: Int)
+data class NoteFolder(
+    val id: String = UUID.randomUUID().toString(), val name: String,
+    val parentId: String? = null, val deletedAt: Long = 0
+)
 data class NoteSchedule(val start: LocalDate, val end: LocalDate = start, val startMinute: Int? = null, val endMinute: Int? = null) {
     fun isValid() = !end.isBefore(start) && ((startMinute == null && endMinute == null) ||
         (startMinute != null && endMinute != null && startMinute in 0..1439 && endMinute in 0..1439 &&
@@ -14,12 +18,13 @@ data class NoteSchedule(val start: LocalDate, val end: LocalDate = start, val st
     fun contains(date: LocalDate) = !date.isBefore(start) && !date.isAfter(end)
     fun overlaps(first: LocalDate, last: LocalDate) = !end.isBefore(first) && !start.isAfter(last)
 }
-// Shared note payload: calendar entries add a schedule; future ordinary notes leave it null.
+// Calendar entries have a schedule. Ordinary notes can belong to a folder.
 data class Note(
     val id: String = UUID.randomUUID().toString(), val title: String = "", val body: String = "",
     val categoryId: String = NOTE_UNCATEGORIZED, val schedule: NoteSchedule? = null,
     val deletedAt: Long = 0, val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = createdAt, val bodyFormat: String = "plain"
+    val updatedAt: Long = createdAt, val bodyFormat: String = "plain", val folderId: String? = null,
+    val isFavorite: Boolean = false
 ) {
     val hasContent get() = title.isNotBlank() || body.isNotBlank()
     val displayTitle get() = title.ifBlank { body.lineSequence().firstOrNull { it.isNotBlank() }?.take(80) ?: "제목 없음" }
@@ -30,6 +35,8 @@ object NoteCodec {
     fun encode(note: Note): String = JSONObject().apply {
         put("id", note.id); put("title", note.title); put("body", note.body); put("categoryId", note.categoryId)
         put("deletedAt", note.deletedAt); put("createdAt", note.createdAt); put("updatedAt", note.updatedAt); put("bodyFormat", note.bodyFormat)
+        note.folderId?.let { put("folderId", it) }
+        if (note.isFavorite) put("isFavorite", true)
         note.schedule?.let { s -> put("schedule", JSONObject().apply {
             put("start", s.start.toString()); put("end", s.end.toString())
             put("startMinute", s.startMinute ?: JSONObject.NULL); put("endMinute", s.endMinute ?: JSONObject.NULL)
@@ -43,7 +50,8 @@ object NoteCodec {
             if (s.isNull("endMinute")) null else s.getInt("endMinute")
         ).also { require(it.isValid()) } }
         return Note(o.getString("id"), o.optString("title"), o.optString("body"), o.optString("categoryId", NOTE_UNCATEGORIZED),
-            schedule, o.optLong("deletedAt"), o.optLong("createdAt"), o.optLong("updatedAt"), o.optString("bodyFormat", "plain"))
+            schedule, o.optLong("deletedAt"), o.optLong("createdAt"), o.optLong("updatedAt"), o.optString("bodyFormat", "plain"),
+            if (o.isNull("folderId")) null else o.getString("folderId"), o.optBoolean("isFavorite"))
     }
 }
 object CalendarDates {

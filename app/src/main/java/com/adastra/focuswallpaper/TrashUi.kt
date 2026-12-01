@@ -11,7 +11,7 @@ import android.widget.TextView
 
 data class TrashEntry(val title: String, val detail: String, val restore: () -> Unit, val delete: () -> Unit)
 
-/** One presentation for checklist and calendar trash; storage actions stay with their owners. */
+/** Shared trash presentation; storage actions stay with their owners. */
 class TrashUi(private val activity: Activity) {
     private val ui = NoteUi(activity)
     private fun text(value: String, size: Float, color: Int = ui.ink) = ui.text(value, size, color).apply {

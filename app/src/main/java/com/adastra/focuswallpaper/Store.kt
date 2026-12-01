@@ -86,6 +86,15 @@ class Store(context: Context) {
     var hideCalendarUncategorized: Boolean
         get() = prefs.getBoolean("hideCalendarUncategorized", false)
         set(value) { prefs.edit().putBoolean("hideCalendarUncategorized", value).commit() }
+    var showCalendarInNotes: Boolean
+        get() = prefs.getBoolean("showCalendarInNotes", false)
+        set(value) { prefs.edit().putBoolean("showCalendarInNotes", value).apply() }
+    var notesStartView: String
+        get() = if (prefs.getString("notesStartView", "recent") == "folders") "folders" else "recent"
+        set(value) {
+            require(value == "recent" || value == "folders")
+            prefs.edit().putString("notesStartView", value).apply()
+        }
     var wallpaperEnabled: Boolean
         get() = prefs.getBoolean("wallpaperEnabled", true)
         set(value) { prefs.edit().putBoolean("wallpaperEnabled", value).commit() }

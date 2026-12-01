@@ -54,8 +54,13 @@ object BackupImporter {
             main.post {
                 if (activity.isFinishing || activity.isDestroyed) { busy.set(false); return@post }
                 result.fold({ snapshot ->
+                    val notes = snapshot.notes
+                    val replaced = if (notes == null) "할 일·캘린더·해당 휴지통·설정" else "할 일·캘린더·노트·휴지통·설정"
+                    val counts = "할 일 ${snapshot.tasks.size}개 · 캘린더 ${snapshot.entries.size}개" +
+                        (notes?.let { " · 메모 ${it.memos.size}개 · 폴더 ${it.folders.size}개" } ?: "") + " (휴지통 포함)"
+                    val legacyNotice = if (notes == null) "\n현재 노트와 폴더는 유지됩니다." else ""
                     val dialog = AlertDialog.Builder(activity).setTitle("백업을 가져올까요?")
-                        .setMessage("현재 할 일·캘린더·휴지통·설정을 이 파일의 데이터로 교체합니다.\n할 일 ${snapshot.tasks.size}개 · 캘린더 ${snapshot.entries.size}개 (휴지통 포함)\n\n필요한 현재 데이터는 먼저 내보내기로 보관해 주세요. 타이머는 일시정지 상태로 가져옵니다.")
+                        .setMessage("현재 ${replaced}을 이 파일의 데이터로 교체합니다.\n$counts$legacyNotice\n\n필요한 현재 데이터는 먼저 내보내기로 보관해 주세요. 타이머는 일시정지 상태로 가져옵니다.")
                         .setNegativeButton("취소", null)
                         .setPositiveButton("가져오기") { _, _ ->
                             val success = runCatching { restore(app, snapshot) }.isSuccess
@@ -77,18 +82,22 @@ object BackupImporter {
         val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
         val snapshot: BackupSnapshot
         try {
-            require(db.version == BackupDatabase.SCHEMA_VERSION)
+            val schemaVersion = db.version
+            require(schemaVersion == BackupDatabase.LEGACY_SCHEMA_VERSION || schemaVersion == BackupDatabase.SCHEMA_VERSION)
             db.rawQuery("PRAGMA application_id", null).use { require(it.moveToFirst() && it.getInt(0) == BackupDatabase.APPLICATION_ID) }
             db.rawQuery("PRAGMA quick_check", null).use { require(it.moveToFirst() && it.getString(0) == "ok") }
             db.rawQuery("PRAGMA foreign_key_check", null).use { require(!it.moveToFirst()) }
             // Reject views, triggers and missing tables, even when the filename looks correct.
             val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { c -> buildSet { while(c.moveToNext()) add(c.getString(0)) } }
             require(tables.containsAll(listOf("backup_info", "task_categories", "tasks", "calendar_categories", "calendar_entries", "app_settings", "focus_presets", "focus_state")))
+            val noteTables = listOf("note_folders", "ordinary_notes")
+            val includesNotes = schemaVersion == BackupDatabase.SCHEMA_VERSION
+            require(if (includesNotes) tables.containsAll(noteTables) else noteTables.none { it in tables })
             db.rawQuery("SELECT name FROM sqlite_master WHERE type IN ('view','trigger')", null).use { require(!it.moveToFirst()) }
             fun <T> rows(table: String, order: String = "id", block: (Cursor) -> T): List<T> =
                 db.rawQuery("SELECT * FROM $table ORDER BY $order", null).use { c -> buildList { while(c.moveToNext()) add(block(c)) } }
             val info = rows("backup_info") { c ->
-                require(c.int("id") == 1 && c.text("format") == "jigeum-hana" && c.int("schema_version") == 1)
+                require(c.int("id") == 1 && c.text("format") == "jigeum-hana" && c.int("schema_version") == schemaVersion)
                 c.long("created_at_epoch_ms") to c.text("app_version")
             }.single()
             val categories = rows("task_categories", "position") { c -> TaskCategory(c.text("id"), c.text("name")) }
@@ -105,12 +114,25 @@ object BackupImporter {
                 require(schedule.isValid() && c.text("body_format") == "plain")
                 Note(c.text("id"), c.text("title"), c.text("body"), c.text("category_id"), schedule, c.long("deleted_at_epoch_ms"), c.long("created_at_epoch_ms"), c.long("updated_at_epoch_ms"), c.text("body_format"))
             }
+            val backupNotes = if (includesNotes) BackupNotes(
+                rows("note_folders") { c ->
+                    NoteFolder(c.text("id"), c.text("name"), c.optionalText("parent_id"), c.long("deleted_at_epoch_ms"))
+                },
+                rows("ordinary_notes") { c ->
+                    Note(id = c.text("id"), title = c.text("title"), body = c.text("body"),
+                        deletedAt = c.long("deleted_at_epoch_ms"), createdAt = c.long("created_at_epoch_ms"),
+                        updatedAt = c.long("updated_at_epoch_ms"), bodyFormat = c.text("body_format"),
+                        folderId = c.optionalText("folder_id"), isFavorite = c.bool("is_favorite"))
+                }
+            ) else null
             val settings = rows("app_settings") { c ->
                 require(c.int("id") == 1)
                 mapOf<String, Any>("default_focus_mode" to c.text("default_focus_mode"), "font_step" to c.int("font_step"), "last_minutes" to c.int("last_minutes"),
                     "last_stopwatch" to c.bool("last_stopwatch"), "wallpaper_enabled" to c.bool("wallpaper_enabled"), "wallpaper_color_argb" to c.int("wallpaper_color_argb"),
                     "calendar_hide_uncategorized" to if (c.getColumnIndex("calendar_hide_uncategorized") >= 0) c.bool("calendar_hide_uncategorized") else false,
                     "completed_tasks_last" to if (c.getColumnIndex("completed_tasks_last") >= 0) c.bool("completed_tasks_last") else true,
+                    "show_calendar_in_notes" to if (includesNotes) c.bool("show_calendar_in_notes") else false,
+                    "notes_start_view" to if (includesNotes) c.text("notes_start_view") else "recent",
                     "checklist_start_mode" to if (c.getColumnIndex("checklist_start_mode") >= 0) c.text("checklist_start_mode") else StartupSelection.LAST,
                     "calendar_start_mode" to if (c.getColumnIndex("calendar_start_mode") >= 0) c.text("calendar_start_mode") else StartupSelection.FIRST,
                     "last_calendar_category_id" to if (c.getColumnIndex("last_calendar_category_id") >= 0) c.text("last_calendar_category_id") else "")
@@ -130,7 +152,7 @@ object BackupImporter {
                 val task = tasks.single { it.id == focus["timer_task_id"] }
                 require(task.deletedAt == 0L && task.hasClock && task.stopwatch == (focus["mode"] == "stopwatch"))
             }
-            snapshot = BackupSnapshot(info.first, info.second, categories, tasks, noteCategories, notes, settings, presets.map { it.second }, focus)
+            snapshot = BackupSnapshot(info.first, info.second, categories, tasks, noteCategories, notes, settings, presets.map { it.second }, focus, backupNotes)
         } finally { db.close() }
         // Rebuild using our own constraints: input files cannot weaken CHECK/FK constraints.
         val validated = File.createTempFile("jigeum-validate-", ".db", context.cacheDir)
@@ -155,13 +177,24 @@ object BackupImporter {
         try {
             db.beginTransaction()
             try {
-                // Preserve future ordinary notes, which the version-1 backup does not include.
                 db.delete("notes", "date_start IS NOT NULL", null)
+                val notes = snapshot.notes
+                if (notes != null) {
+                    db.delete("notes", "date_start IS NULL", null)
+                    db.delete("note_folders", null, null)
+                }
                 db.delete("note_categories", null, null)
                 snapshot.calendarCategories.forEach { repo.saveCategory(it) }
                 snapshot.entries.forEach { note ->
                     require(repo.get(note.id) == null) { "ID belongs to an ordinary note" }
                     repo.save(note)
+                }
+                if (notes != null) {
+                    notes.foldersParentFirst().forEach { repo.saveFolder(it) }
+                    notes.memos.forEach { memo ->
+                        require(memo.schedule == null && repo.get(memo.id) == null) { "Invalid ordinary memo" }
+                        repo.save(memo)
+                    }
                 }
                 val categoryJson = JSONArray().apply { snapshot.taskCategories.forEach { put(JSONObject().put("id", it.id).put("name", it.name)) } }
                 val f = snapshot.focus; val s = snapshot.settings
@@ -177,6 +210,8 @@ object BackupImporter {
                     .putBoolean("wallpaperEnabled", s["wallpaper_enabled"] as Boolean).putInt("wallpaperColor", s["wallpaper_color_argb"] as Int)
                     .putBoolean("hideCalendarUncategorized", s["calendar_hide_uncategorized"] as? Boolean ?: false)
                     .putBoolean("completedTasksLast", s["completed_tasks_last"] as? Boolean ?: true)
+                    .putBoolean("showCalendarInNotes", s["show_calendar_in_notes"] as? Boolean ?: false)
+                    .putString("notesStartView", s["notes_start_view"] as? String ?: "recent")
                     .putString("checklistStartMode", s["checklist_start_mode"] as? String ?: StartupSelection.LAST)
                     .putString("calendarStartMode", s["calendar_start_mode"] as? String ?: StartupSelection.FIRST)
                     .putString("lastCalendarCategory", s["last_calendar_category_id"] as? String ?: "")

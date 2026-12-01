@@ -2,6 +2,7 @@ package com.adastra.focuswallpaper
 
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteConstraintException
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -63,6 +64,151 @@ class NoteRepositoryTest {
         repo.emptyCalendarTrash()
         assertNull(repo.get(deleted.id)); assertEquals(active, repo.get(active.id))
         assertEquals(ordinary, repo.get(ordinary.id)); assertEquals(listOf(task), Store(context).tasks())
+    }
+    @Test fun migratingVersionOneKeepsDatedAndUndatedRecordsAndAddsEmptyFolders() {
+        val category = NoteCategory("school", "학교", NoteUi.colors[0])
+        val dated = Note(id = "date", title = "시험", categoryId = category.id, schedule = NoteSchedule(day))
+        val undated = Note(id = "note", title = "준비", body = "계산기").trash(10)
+        context.openOrCreateDatabase("notes.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("CREATE TABLE note_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, color INTEGER NOT NULL, position INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, payload TEXT NOT NULL, category_id TEXT NOT NULL, date_start TEXT, date_end TEXT, deleted_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
+            db.execSQL("CREATE INDEX note_dates ON notes(deleted_at,date_start,date_end)")
+            db.execSQL("INSERT INTO note_categories VALUES (?, ?, ?, 0)", arrayOf(category.id, category.name, category.color))
+            db.execSQL("INSERT INTO note_categories VALUES (?, '미분류', 0, 1)", arrayOf(NOTE_UNCATEGORIZED))
+            for (note in listOf(dated, undated)) {
+                db.execSQL("INSERT INTO notes VALUES (?, ?, ?, ?, ?, ?, ?)", arrayOf(
+                    note.id, NoteCodec.encode(note), note.categoryId, note.schedule?.start?.toString(),
+                    note.schedule?.end?.toString(), note.deletedAt, note.updatedAt
+                ))
+            }
+            db.version = 1
+        }
+
+        assertEquals(2, repo.readableDatabase.version)
+        assertEquals(listOf(category.id, NOTE_UNCATEGORIZED), repo.categories().map { it.id })
+        assertEquals(listOf(dated), repo.notes(includeTrash = true))
+        assertEquals(listOf(undated), repo.ordinaryNotes(includeTrash = true))
+        assertTrue(repo.folders().isEmpty())
+        val folder = NoteFolder(name = "지난 메모")
+        repo.saveFolder(folder)
+        repo.save(undated.copy(folderId = folder.id))
+        assertEquals(folder.id, repo.get(undated.id)?.folderId)
+    }
+    @Test fun trashingAndRestoringAFolderPreservesHierarchyAndIndependentTrash() {
+        val root = NoteFolder(id = "root", name = "아이디어")
+        val folder = NoteFolder(id = "folder", name = "일지", parentId = root.id)
+        val child = NoteFolder(id = "child", name = "기록", parentId = folder.id)
+        val hiddenChild = NoteFolder(id = "hidden-child", name = "먼저 버린 폴더", parentId = folder.id)
+        listOf(root, folder, child, hiddenChild).forEach(repo::saveFolder)
+        val active = Note(title = "활성", body = "본문", updatedAt = 15, folderId = root.id, isFavorite = true)
+        val trashed = Note(title = "삭제", folderId = folder.id).trash(10)
+        val nested = Note(title = "하위 폴더 메모", updatedAt = 14, folderId = child.id)
+        val hidden = Note(title = "먼저 버린 폴더의 메모", folderId = hiddenChild.id)
+        val calendar = Note(title = "일정", schedule = NoteSchedule(day))
+        listOf(active, trashed, nested, hidden, calendar).forEach(repo::save)
+        val renamed = folder.copy(name = child.name)
+        repo.saveFolder(renamed)
+        val moved = active.copy(folderId = folder.id)
+        repo.save(moved)
+        repo.trashFolder(hiddenChild.id, 20)
+        repo.trashFolder(folder.id, 30)
+        repo.close()
+        repo = NoteRepository(context)
+
+        assertEquals(listOf(root), repo.folders())
+        assertEquals(setOf(root, renamed.copy(deletedAt = 30), child, hiddenChild.copy(deletedAt = 20)),
+            repo.folders(includeTrash = true).toSet())
+        assertTrue(repo.ordinaryNotes().isEmpty())
+        assertEquals(setOf(moved, trashed, nested, hidden), repo.ordinaryNotes(includeTrash = true).toSet())
+        repo.restoreFolder(hiddenChild.id)
+        repo.setFavorite(nested.id, true)
+        repo.restoreFolder(folder.id)
+
+        assertEquals(setOf(root, renamed, child), repo.folders().toSet())
+        assertEquals(listOf(moved, nested), repo.ordinaryNotes())
+        assertEquals(setOf(moved, trashed, nested, hidden), repo.ordinaryNotes(includeTrash = true).toSet())
+        assertEquals(listOf(calendar), repo.notes())
+    }
+    @Test fun folderWritesRejectMissingParentsCyclesAndDuplicateNamesWithoutChangingData() {
+        val folder = NoteFolder(id = "folder", name = "Record")
+        val subfolder = NoteFolder(id = "child", name = "Record", parentId = folder.id)
+        repo.saveFolder(folder)
+        repo.saveFolder(subfolder)
+
+        assertThrows(IllegalArgumentException::class.java) { repo.saveFolder(folder.copy(parentId = subfolder.id)) }
+        assertThrows(IllegalArgumentException::class.java) { repo.saveFolder(subfolder.copy(parentId = "missing")) }
+        assertThrows(SQLiteConstraintException::class.java) { repo.saveFolder(NoteFolder(name = "record")) }
+        assertThrows(SQLiteConstraintException::class.java) { repo.saveFolder(NoteFolder(name = "RECORD", parentId = folder.id)) }
+        assertEquals(setOf(folder, subfolder), repo.folders().toSet())
+        repo.trashFolder(folder.id, 1)
+        assertThrows(SQLiteConstraintException::class.java) { repo.saveFolder(NoteFolder(name = "Record")) }
+    }
+    @Test fun deletingTrashedFoldersPermanentlyRemovesOnlyTheirTrees() {
+        val folder = NoteFolder(id = "folder", name = "부모")
+        val child = NoteFolder(id = "child", name = "기록", parentId = folder.id)
+        val other = NoteFolder(id = "other", name = "둘째")
+        val keep = NoteFolder(id = "keep", name = "보존")
+        listOf(folder, child, other, keep).forEach(repo::saveFolder)
+        val memo = Note(title = "메모", folderId = folder.id)
+        val olderTrash = Note(title = "먼저 버린 메모", folderId = child.id).trash(5)
+        val otherMemo = Note(title = "다른 폴더 메모", folderId = other.id)
+        val saved = Note(title = "보존할 메모", folderId = keep.id)
+        val separateTrash = Note(title = "개별 삭제", folderId = keep.id).trash(6)
+        val calendarTrash = Note(title = "일정", schedule = NoteSchedule(day)).trash(7)
+        listOf(memo, olderTrash, otherMemo, saved, separateTrash, calendarTrash).forEach(repo::save)
+
+        repo.permanentlyDeleteFolder(folder.id)
+        assertEquals(memo, repo.get(memo.id))
+        repo.trashFolder(child.id, 8)
+        repo.trashFolder(folder.id, 9)
+        repo.permanentlyDeleteFolder(child.id)
+        repo.permanentlyDeleteOrdinary(olderTrash.id)
+        assertEquals(olderTrash, repo.get(olderTrash.id))
+        repo.permanentlyDeleteFolder(folder.id)
+        assertEquals(setOf(other, keep), repo.folders(includeTrash = true).toSet())
+        assertNull(repo.get(memo.id))
+        assertNull(repo.get(olderTrash.id))
+
+        repo.trashFolder(other.id, 11)
+        repo.emptyOrdinaryTrash()
+        assertEquals(listOf(keep), repo.folders(includeTrash = true))
+        assertEquals(listOf(saved), repo.ordinaryNotes(includeTrash = true))
+        assertEquals(calendarTrash, repo.get(calendarTrash.id))
+    }
+    @Test fun favoritingKeepsModificationTimeAndIsLimitedToActiveOrdinaryMemos() {
+        val ordinary = Note(title = "메모", updatedAt = 3)
+        val active = Note(title = "다른 메모", updatedAt = 4)
+        val trashed = Note(title = "삭제").trash(10)
+        val calendar = Note(title = "일정", schedule = NoteSchedule(day))
+        listOf(ordinary, active, trashed, calendar).forEach(repo::save)
+
+        repo.setFavorite(ordinary.id, true)
+        repo.setFavorite(trashed.id, true)
+        repo.setFavorite(calendar.id, true)
+        assertEquals(listOf(active, ordinary.copy(isFavorite = true)), repo.ordinaryNotes())
+        assertEquals(trashed, repo.get(trashed.id))
+        assertEquals(calendar, repo.get(calendar.id))
+        repo.setFavorite(ordinary.id, false)
+        assertEquals(ordinary, repo.get(ordinary.id))
+    }
+    @Test fun ordinaryTrashAndWritesStaySeparateFromCalendar() {
+        val active = Note(title = "활성")
+        val trashed = Note(title = "삭제").trash(10)
+        val otherTrash = Note(title = "다른 삭제").trash(11)
+        val calendar = Note(title = "일정", schedule = NoteSchedule(day)).trash(12)
+        listOf(active, trashed, otherTrash, calendar).forEach(repo::save)
+        assertThrows(SQLiteConstraintException::class.java) { repo.save(active.copy(folderId = "missing")) }
+        assertThrows(SQLiteConstraintException::class.java) { repo.save(calendar.copy(schedule = null)) }
+
+        repo.permanentlyDeleteOrdinary(active.id)
+        repo.permanentlyDeleteOrdinary(calendar.id)
+        repo.permanentlyDeleteOrdinary(trashed.id)
+        assertNull(repo.get(trashed.id))
+        assertEquals(otherTrash, repo.get(otherTrash.id))
+        repo.emptyOrdinaryTrash()
+        assertNull(repo.get(otherTrash.id))
+        assertEquals(active, repo.get(active.id))
+        assertEquals(calendar, repo.get(calendar.id))
     }
     private fun input(root: View, description: String): EditText? {
         if (root is EditText && root.contentDescription == description) return root
