@@ -1,11 +1,14 @@
 package com.adastra.focuswallpaper
 
+import android.app.AlertDialog
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import org.junit.Assert.*
@@ -18,6 +21,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
 import java.io.File
+import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], qualifiers = "w360dp-h740dp-mdpi")
@@ -37,6 +41,90 @@ class ChecklistAndHeaderTest {
     private fun preview(view: View,name: String) {
         val bitmap=android.graphics.Bitmap.createBitmap(360,740,android.graphics.Bitmap.Config.ARGB_8888);view.draw(android.graphics.Canvas(bitmap))
         val file=File("build/reports/ui/$name.png");file.parentFile!!.mkdirs();file.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()
+    }
+    @Test fun multilineCheckboxAlignsWithFirstTitleLineAndPinStaysBesideDelete() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val store = Store(activity)
+        store.saveTasks(listOf(Task("other", "다른 할 일"), Task("multi", "첫 줄\n둘째 줄\n셋째 줄\n넷째 줄")))
+        val root = activity.window.decorView
+        tag(root, "nav:calendar").performClick()
+        tag(root, "nav:tasks").performClick()
+        measure(root)
+        val title = tag(root, "tasks:title:multi") as TextView
+        val checkbox = tag(root, "tasks:check:multi")
+        val firstLineCenter = title.top + title.totalPaddingTop + title.layout.getLineBottom(0) / 2
+        assertEquals(0f, (checkbox.top + checkbox.height / 2 - firstLineCenter).toFloat(), 1f)
+        assertTrue(title.height > checkbox.height)
+        val pin = tag(root, "tasks:pin:multi")
+        val taskRow = pin.parent as ViewGroup
+        assertEquals("×", (taskRow.getChildAt(taskRow.indexOfChild(pin) + 1) as TextView).text.toString())
+        pin.performClick()
+        assertTrue(store.tasks().first { it.id == "multi" }.isPinned)
+        assertEquals(listOf(title.text.toString(), "다른 할 일"), labels(root))
+        tag(root, "tasks:pin:multi").performClick()
+        assertFalse(store.tasks().first { it.id == "multi" }.isPinned)
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun headerSwitchesListsAndListEditorSuppliesNewTaskTemplate() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val store = Store(activity)
+        store.saveCategories(store.categories() + TaskCategory("work", "공부"))
+        val root = activity.window.decorView
+        tag(root, "tasks:list-picker").performClick()
+        val picker = ShadowAlertDialog.getLatestAlertDialog()
+        picker.listView.performItemClick(null, 1, 1)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("work", store.category)
+        assertTrue(tag(root, "tasks:category:work").isSelected)
+        tag(root, "tasks:category:work").performLongClick()
+        tag(ShadowAlertDialog.getLatestAlertDialog().window!!.decorView, "tasks:list-edit").performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val editor = ShadowAlertDialog.getLatestAlertDialog()
+        (tag(editor.window!!.decorView, "tasks:list-template") as EditText).setText("복습\n정리")
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("복습\n정리", store.categories().single { it.id == "work" }.template)
+        find(root) { it is TextView && it.text == "+ 할 일 추가" }!!.performClick()
+        val draft = ShadowAlertDialog.getLatestAlertDialog()
+        val field = find(draft.window!!.decorView) { it is EditText && it.contentDescription == "할 일 내용" } as EditText
+        assertEquals("복습\n정리", field.text.toString())
+        draft.dismiss()
+        assertTrue(store.tasks().isEmpty())
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun taskEditorStoresTheRoutineAndNextLaunchClearsAnOverdueCheck() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val store = Store(activity)
+        val task = Task("routine", "반복하는 일", done = true, isPinned = true, stopwatch = true, stopwatchMs = 55)
+        store.saveTasks(listOf(task))
+        val root = activity.window.decorView
+        tag(root, "nav:calendar").performClick()
+        tag(root, "nav:tasks").performClick()
+        tag(root, "tasks:title:routine").performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val editor = ShadowAlertDialog.getLatestAlertDialog()
+        val dialogRoot = editor.window!!.decorView
+        tag(dialogRoot, "tasks:routine-toggle").performClick()
+        (tag(dialogRoot, "tasks:routine-period") as Spinner).setSelection(RoutinePeriod.MONTHLY.ordinal)
+        shadowOf(Looper.getMainLooper()).idle()
+        (tag(dialogRoot, "tasks:routine-monthly") as EditText).setText("31")
+        tag(dialogRoot, "tasks:routine-skip-month").performClick()
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val saved = store.tasks().single()
+        val today = LocalDate.now()
+        val expected = TaskRoutine(RoutinePeriod.MONTHLY, 31, today, skipShortMonths = true)
+        assertEquals(expected, saved.routine)
+        assertEquals(expected.nextAfter(today), saved.routineResetOn)
+        store.saveTasks(listOf(saved.copy(routineResetOn = today.minusDays(1))))
+        controller.recreate()
+        assertEquals(saved.copy(done = false, completedAt = 0, routineResetOn = null), store.tasks().single())
+        controller.pause().stop().destroy()
     }
     @Test fun checkboxMovesToEndReturnsToItsPositionAndSwitchCanDisableIt() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup();val activity=controller.get();val store=Store(activity)

@@ -100,13 +100,24 @@ object BackupImporter {
                 require(c.int("id") == 1 && c.text("format") == "jigeum-hana" && c.int("schema_version") == schemaVersion)
                 c.long("created_at_epoch_ms") to c.text("app_version")
             }.single()
-            val categories = rows("task_categories", "position") { c -> TaskCategory(c.text("id"), c.text("name")) }
+            val categories = rows("task_categories", "position") { c ->
+                val template = if (c.getColumnIndex("template_text") < 0) "" else c.text("template_text")
+                require(template.length <= 200)
+                TaskCategory(c.text("id"), c.text("name"), template)
+            }
             val tasks = rows("tasks", "position") { c ->
                 val mode = c.text("focus_mode"); val minutes = c.int("focus_minutes")
                 require(mode in listOf("timer", "stopwatch", "unassigned"))
                 require(mode == "stopwatch" || (mode == "unassigned") == (minutes == 0))
-                Task(c.text("id"), c.text("title"), c.bool("completed"), minutes, c.text("category_id"), c.long("deleted_at_epoch_ms"), mode == "stopwatch", c.long("stopwatch_elapsed_ms"),
-                    if (c.getColumnIndex("completed_at_epoch_ms") >= 0) c.long("completed_at_epoch_ms") else 0)
+                val completed = c.bool("completed")
+                val routine = if (c.getColumnIndex("routine_period") < 0) null else c.optionalText("routine_period")?.let {
+                    TaskRoutine.decode(it, c.int("routine_value"), c.text("routine_starts_on"), c.bool("routine_skip_short_months"))
+                }
+                val resetOn = if (c.getColumnIndex("routine_reset_on") < 0) null else c.optionalText("routine_reset_on")?.let(LocalDate::parse)
+                require(resetOn == null || (completed && routine != null))
+                Task(c.text("id"), c.text("title"), completed, minutes, c.text("category_id"), c.long("deleted_at_epoch_ms"), mode == "stopwatch", c.long("stopwatch_elapsed_ms"),
+                    if (c.getColumnIndex("completed_at_epoch_ms") >= 0) c.long("completed_at_epoch_ms") else 0,
+                    isPinned = c.getColumnIndex("is_pinned") >= 0 && c.bool("is_pinned"), routine = routine, routineResetOn = resetOn)
             }
             val noteCategories = rows("calendar_categories", "position") { c -> NoteCategory(c.text("id"), c.text("name"), c.int("color_argb")) }
             val notes = rows("calendar_entries") { c ->
@@ -196,9 +207,8 @@ object BackupImporter {
                         repo.save(memo)
                     }
                 }
-                val categoryJson = JSONArray().apply { snapshot.taskCategories.forEach { put(JSONObject().put("id", it.id).put("name", it.name)) } }
                 val f = snapshot.focus; val s = snapshot.settings
-                val edit = prefs.edit().putString("tasks", TaskCodec.encode(snapshot.tasks)).putString("categories", categoryJson.toString())
+                val edit = prefs.edit().putString("tasks", TaskCodec.encode(snapshot.tasks)).putString("categories", encodeTaskCategories(snapshot.taskCategories))
                     .putString("presets", JSONArray(snapshot.presets).toString()).putString("selected", f["selected_task_id"] as? String ?: "")
                     .putString("category", f["selected_category_id"] as String).putString("status", f["status"] as String)
                     .putString("title", f["title"] as String).putString("timerTaskId", f["timer_task_id"] as? String ?: "")

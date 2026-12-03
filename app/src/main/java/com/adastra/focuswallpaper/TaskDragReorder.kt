@@ -22,6 +22,8 @@ class TaskDragReorder(
 ) {
     private val overlayHost = scroll.parent as ViewGroup
     private val rows = mutableListOf<Pair<String, View>>()
+    private val groups = mutableMapOf<View, TaskOrder.Group>()
+    private var range = IntRange.EMPTY
     private var dragged: View? = null
     private var original = emptyList<View>()
     private var pointerY = 0f
@@ -91,8 +93,9 @@ class TaskDragReorder(
         })
     }
     @SuppressLint("ClickableViewAccessibility") // Observation only; normal click and long-click handling stays native.
-    fun attach(id: String, row: View, title: View) {
+    internal fun attach(id: String, row: View, title: View, group: TaskOrder.Group) {
         rows.add(id to row)
+        groups[row] = group
         val observeTouch = View.OnTouchListener { _, event ->
             if (dragged == null) {
                 when (event.actionMasked) {
@@ -112,6 +115,7 @@ class TaskDragReorder(
         val begin = View.OnLongClickListener {
             if (row.width <= 0 || row.height <= 0) return@OnLongClickListener false
             original = (0 until card.childCount).map { card.getChildAt(it) }
+            range = original.indexOfFirst { groups[it] == group }..original.indexOfLast { groups[it] == group }
             dragged = row
             val position = screenPosition(row)
             grabY = (pointerY - position[1]).coerceIn(0f, row.height.toFloat())
@@ -160,7 +164,7 @@ class TaskDragReorder(
         val top = pointerY - grabY - screenPosition(card)[1]
         val slots = (0 until card.childCount).map { card.getChildAt(it) }.map { TaskDragGeometry.Slot(it.top, it.bottom) }
         val current = card.indexOfChild(row)
-        val target = TaskDragGeometry.destination(current, top, row.height, slots)
+        val target = TaskDragGeometry.destination(current, top, row.height, slots).coerceIn(range)
         if (target != current) {
             card.removeView(row)
             card.addView(row, target)

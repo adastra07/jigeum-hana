@@ -52,4 +52,19 @@ class TaskOrderTest {
         assertEquals(123L,reordered.first { it.id=="a" }.stopwatchMs);assertSame(tasks[3],reordered[3])
     }
 
+    @Test fun pinnedCompletedTasksStayAtTheEndOfThePinnedGroup() {
+        val a = Task("a", "A")
+        val b = Task("b", "B", isPinned = true)
+        val c = Task("c", "C", isPinned = true, done = true, completedAt = 1)
+        val d = Task("d", "D", isPinned = true)
+        val tasks = listOf(a, b, c, d)
+        assertEquals(listOf(b, d, c, a), TaskOrder.visible(tasks, DEFAULT_CATEGORY, false))
+        val checked = TaskOrder.setCompleted(tasks, b.id, true, 10)
+        assertEquals(listOf("d", "c", "b", "a"), TaskOrder.visible(checked, DEFAULT_CATEGORY, true).map { it.id })
+        val reordered = TaskOrder.reorder(tasks, DEFAULT_CATEGORY, listOf("d", "b", "c", "a"))
+        assertEquals(listOf(a, d, c, b), reordered)
+        val unpinned = reordered.map { if (it.id == b.id) it.copy(isPinned = false) else it }
+        assertEquals(listOf("d", "c", "a", "b"), TaskOrder.visible(unpinned, DEFAULT_CATEGORY, false).map { it.id })
+    }
+
 }

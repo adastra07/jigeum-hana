@@ -15,8 +15,8 @@
 | 테이블 | 저장 내용 및 규칙 |
 |---|---|
 | `backup_info` | `id=1` 한 행. `format`, `schema_version`, `app_version`, `created_at_epoch_ms` |
-| `task_categories` | 목록 `id`, `name`, `position`. 기본 목록 ID는 `default`. 목록 순서대로 position=0부터 |
-| `tasks` | `id`, `title`, `category_id`, `position`, `completed`, `focus_mode`, `focus_minutes`, `stopwatch_elapsed_ms`, `deleted_at_epoch_ms`, `completed_at_epoch_ms` |
+| `task_categories` | 목록 `id`, `name`, `position`, `template_text`(선택적 확장). 기본 목록 ID는 `default`. 목록 순서대로 position=0부터 |
+| `tasks` | `id`, `title`, `category_id`, `position`, `completed`, `focus_mode`, `focus_minutes`, `stopwatch_elapsed_ms`, `deleted_at_epoch_ms`, `completed_at_epoch_ms`. 고정·루틴의 선택적 확장 열은 아래 v1.35 항목을 참고한다. |
 | `calendar_categories` | `id`, `name`, `color_argb`, `position`. 미분류 ID는 `uncategorized`. 분류 순서 보존 |
 | `calendar_entries` | `id`, `title`, `body`, `category_id`, `start_date`, `end_date`, `start_minute`, `end_minute`, `deleted_at_epoch_ms`, `created_at_epoch_ms`, `updated_at_epoch_ms`, `body_format` |
 | `note_folders` (형식 2) | 폴더 `id`, `name`, `parent_id`, `deleted_at_epoch_ms`. 최상위 폴더는 `parent_id`가 NULL이다. |
@@ -48,7 +48,7 @@
 
 시스템 문서 생성 창에서 사용자가 저장 위치·파일명을 선택한다. 추가 저장소 권한은 요청하지 않는다. 선택 완료 시 현재 데이터의 스냅샷을 읽고, 백그라운드에서 앱 임시 공간에 트랜잭션으로 DB를 생성한다. 외래키 제약, 단일 파일 journal_mode=DELETE, 닫은 후 재개방한 quick_check·foreign_key_check를 통과한 파일만 선택한 위치로 복사한다. 성공·실패를 구분해 알리고 임시 DB는 정리한다. 취소 시 앱 데이터와 실행 상태를 바꾸지 않는다.
 
-할 일·캘린더·각 분류와 순서, 노트 폴더·메모, 휴지통, 앱 설정, 시간 프리셋, 항목별 경과 시간과 현재 집중 상태를 포함한다. OS 알림/정확한 알람 허용 상태, 실제 시스템 배경 이미지, 배경 적용을 추적하는 기기 내부 상태는 백업 설정에 포함하지 않는다.
+할 일과 고정·루틴, 목록과 템플릿, 캘린더 분류와 일정, 노트 폴더·메모, 휴지통, 앱 설정, 시간 프리셋, 항목별 경과 시간과 현재 집중 상태를 포함한다. OS 알림/정확한 알람 허용 상태, 실제 시스템 배경 이미지, 배경 적용을 추적하는 기기 내부 상태는 백업 설정에 포함하지 않는다.
 
 노트의 열린 폴더, 다중 선택, 최근 메모 검색어는 화면 상태다. 백업으로 옮기는 노트 설정은 `show_calendar_in_notes`와 `notes_start_view`다.
 
@@ -67,3 +67,17 @@ v1.26에서 내보내기를, v1.27에서 가져오기를 도입했다. v1.32부�
 ### v1.31 시작 선택 설정
 
 선택적 열은 다음과 같다. `app_settings.checklist_start_mode`(default/first/last, 기본 last), `calendar_start_mode`(같은 값, 기본 first), `last_calendar_category_id`(기본 빈 문자열=모두). 기존 백업에서 누락되면 위 기본값을 사용한다.
+
+### v1.35 체크리스트 선택적 확장
+
+형식 2에 아래 열을 더한다. 이전 형식 1·2에 열이 없으면 템플릿은 빈 문자열, 고정은 꺼짐, 루틴과 다음 해제일은 NULL로 읽는다. 기존 형식 2를 지원하는 v1.32~v1.34의 가져오기는 기존 열을 읽는다.
+
+| 열 | 값 |
+|---|---|
+| `task_categories.template_text` | 새 할 일 제목에 넣을 문자열. 빈 값은 템플릿 없음. |
+| `tasks.is_pinned` | 0 또는 1. 기준 순서는 `position`으로 보존한다. |
+| `tasks.routine_period` | `interval`, `monthly`, `weekly` 또는 루틴 미설정인 경우 NULL. |
+| `tasks.routine_value` | 일 간격 1~9,999, 매월 1~31일, 또는 요일 비트 마스크 1~127. 월요일은 1(첫 비트), 일요일은 64(일곱째 비트)다. |
+| `tasks.routine_starts_on` | 루틴 설정일 `YYYY-MM-DD`. 일 간격의 기준 날짜다. |
+| `tasks.routine_skip_short_months` | 매월 해당 날짜가 없는 달을 1이면 건너뛰고 0이면 말일에 적용한다. |
+| `tasks.routine_reset_on` | 완료 체크를 풀 다음 현지 날짜 `YYYY-MM-DD`. 앱에서 해당 날짜에 도달한 체크를 해제한다. |

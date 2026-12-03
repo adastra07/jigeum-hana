@@ -1,3 +1,4 @@
 <resources>
+    <string name="checklist_list_picker">%1$s ▾</string>
     <string name="notes_selection_count">%1$d개 선택</string>
 </resources>

@@ -136,10 +136,21 @@ object BackupDatabase {
                 fun insert(table: String, fields: Map<String, Any?>) { db.insertOrThrow(table, null, values(fields)) }
                 insert("backup_info", mapOf("id" to 1, "format" to "jigeum-hana", "schema_version" to schemaVersion,
                     "app_version" to snapshot.appVersion, "created_at_epoch_ms" to snapshot.createdAt))
-                snapshot.taskCategories.forEachIndexed { i, c -> insert("task_categories", mapOf("id" to c.id, "name" to c.name, "position" to i)) }
-                snapshot.tasks.forEachIndexed { i, t -> insert("tasks", mapOf("id" to t.id, "title" to t.text, "category_id" to t.categoryId,
-                    "position" to i, "completed" to t.done, "focus_mode" to (if (t.stopwatch) "stopwatch" else if (t.minutes == 0) "unassigned" else "timer"),
-                    "focus_minutes" to t.minutes, "stopwatch_elapsed_ms" to t.stopwatchMs, "deleted_at_epoch_ms" to t.deletedAt, "completed_at_epoch_ms" to t.completedAt)) }
+                snapshot.taskCategories.forEachIndexed { i, c ->
+                    val fields = mapOf("id" to c.id, "name" to c.name, "position" to i)
+                    insert("task_categories", if (notes == null) fields else fields + ("template_text" to c.template))
+                }
+                snapshot.tasks.forEachIndexed { i, t ->
+                    val fields = mapOf("id" to t.id, "title" to t.text, "category_id" to t.categoryId,
+                        "position" to i, "completed" to t.done, "focus_mode" to (if (t.stopwatch) "stopwatch" else if (t.minutes == 0) "unassigned" else "timer"),
+                        "focus_minutes" to t.minutes, "stopwatch_elapsed_ms" to t.stopwatchMs, "deleted_at_epoch_ms" to t.deletedAt, "completed_at_epoch_ms" to t.completedAt)
+                    val routine = t.routine
+                    val extra = if (notes == null) emptyMap() else mapOf(
+                        "is_pinned" to t.isPinned, "routine_period" to routine?.period?.key, "routine_value" to routine?.value,
+                        "routine_starts_on" to routine?.startsOn?.toString(), "routine_skip_short_months" to (routine?.skipShortMonths ?: false),
+                        "routine_reset_on" to t.routineResetOn?.toString())
+                    insert("tasks", fields + extra)
+                }
                 snapshot.calendarCategories.forEachIndexed { i, c -> insert("calendar_categories", mapOf("id" to c.id, "name" to c.name, "color_argb" to c.color, "position" to i)) }
                 snapshot.entries.forEach { n ->
                     val s = requireNotNull(n.schedule)

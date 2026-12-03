@@ -26,3 +26,10 @@ CREATE TABLE ordinary_notes (
 );
 ALTER TABLE app_settings ADD COLUMN show_calendar_in_notes INTEGER NOT NULL DEFAULT 0 CHECK(show_calendar_in_notes IN (0,1));
 ALTER TABLE app_settings ADD COLUMN notes_start_view TEXT NOT NULL DEFAULT 'recent' CHECK(notes_start_view IN ('recent','folders'));
+ALTER TABLE task_categories ADD COLUMN template_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0 CHECK(is_pinned IN (0,1));
+ALTER TABLE tasks ADD COLUMN routine_period TEXT CHECK(routine_period IN ('interval','monthly','weekly'));
+ALTER TABLE tasks ADD COLUMN routine_value INTEGER;
+ALTER TABLE tasks ADD COLUMN routine_starts_on TEXT;
+ALTER TABLE tasks ADD COLUMN routine_skip_short_months INTEGER NOT NULL DEFAULT 0 CHECK(routine_skip_short_months IN (0,1));
+ALTER TABLE tasks ADD COLUMN routine_reset_on TEXT;
