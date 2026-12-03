@@ -13,7 +13,7 @@
 | 최근 메모 검색 | v1.34 · `notes-recent-search` · `a8f374c` | [초안 PR #9](https://github.com/adastra07/jigeum-hana/pull/9) · [CI #60](https://github.com/adastra07/jigeum-hana/actions/runs/46588791320) |
 | 개발 문서와 인수인계 | `docs/development-handoff` · `7564bb6` | [초안 PR #10](https://github.com/adastra07/jigeum-hana/pull/10) |
 | 체크리스트 루틴과 프리셋 | v1.36 · `checklist-routines` · `62186bf` | [초안 PR #11](https://github.com/adastra07/jigeum-hana/pull/11) |
-| 목록 이동과 프리셋 휴지통 | v1.37 · `checklist-preset-management` · 기준 `62186bf` | [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Achecklist-preset-management) |
+| 목록 이동과 프리셋 휴지통 | v1.37 · `checklist-preset-management` · 기준 `62186bf` | [초안 PR #12](https://github.com/adastra07/jigeum-hana/pull/12) |
 
 ## 1. 프로젝트 목표와 작업 원칙
 
@@ -457,5 +457,5 @@ APK 1,963,251 bytes. v1.30과 서명 인증서 일치. SHA-256: `0e24cfa30f2f231
 - 요청과 결정 — 기본 목록도 다른 프리셋으로 옮기고 출발 프리셋에는 빈 기본 목록을 새로 만든다. 처음 만든 프리셋도 다른 프리셋이 있으면 삭제할 수 있다. 할 일 휴지통을 비울 때는 개별 할 일과 프리셋을 함께 지우고 확인창에 그 범위를 표시한다.
 - 반영 — 목록 이름을 길게 눌러 이동할 프리셋을 고른다. 템플릿·할 일·항목 순서·시간 기록을 보존하며 도착 위치의 이름이 겹치면 번호를 붙인다. 화면은 출발 프리셋에 머무른다.
 - 반영 — 순환 버튼을 길게 눌러 현재 프리셋을 삭제한다. 할 일 휴지통 상단의 별도 흰 카드에서 프리셋 전체를 복원하거나 영구 삭제한다. 복원 후에도 따로 삭제했던 할 일은 휴지통에 남는다. 새 내보내기는 백업 형식 3을 사용하며 형식 1~3을 가져올 수 있다. [백업 명세](BACKUP_FORMAT.md#v137-프리셋-휴지통과-목록-이동)
-- 검증 — JDK 17과 Android SDK 35에서 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 실행했다. 테스트 127개가 통과했고 lint 오류는 0개다. 기본 목록 이동과 이름 충돌, 흰 카드의 배치, 묶음 복원과 비우기, 형식 2 가져오기, 첫 프리셋의 영구 삭제 전후 형식 3 왕복을 확인했다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Achecklist-preset-management)
+- 검증 — JDK 17과 Android SDK 35에서 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 실행했다. 테스트 127개가 통과했고 lint 오류는 0개다. 기본 목록 이동과 이름 충돌, 흰 카드의 배치, 묶음 복원과 비우기, 형식 2 가져오기, 첫 프리셋의 영구 삭제 전후 형식 3 왕복을 확인했다. [PR #12](https://github.com/adastra07/jigeum-hana/pull/12) · [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Achecklist-preset-management)
 - 남은 확인 — 실기기에서 v1.36 위에 업데이트 설치하고, 목록 이동과 프리셋 카드 배치를 확인한다.

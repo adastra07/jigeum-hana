@@ -31,7 +31,7 @@ data class BackupSnapshot(
     val taskCategories: List<TaskCategory>, val tasks: List<Task>,
     val calendarCategories: List<NoteCategory>, val entries: List<Note>,
     val settings: Map<String, Any>, val presets: List<Int>, val focus: Map<String, Any?>,
-    /** Format 1 omits this collection. Format 2 can contain an empty collection. */
+    /** Format 1 omits this collection. Formats 2 and 3 can contain an empty collection. */
     val notes: BackupNotes? = null,
     val checklistPresets: List<ChecklistPreset> = listOf(ChecklistPreset.DEFAULT)
 ) {

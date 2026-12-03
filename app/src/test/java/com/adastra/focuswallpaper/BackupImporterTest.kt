@@ -215,7 +215,7 @@ class BackupImporterTest {
         repo.close()
         SQLiteDatabase.deleteDatabase(file)
     }
-    @Test fun versionTwoRejectsCyclesAndOverlappingMemoIds() {
+    @Test fun backupRejectsCyclesAndOverlappingMemoIds() {
         val cycle = backup()
         SQLiteDatabase.openDatabase(cycle.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.execSQL("INSERT INTO note_folders VALUES ('first','첫째',NULL,0),('second','둘째','first',0)")
