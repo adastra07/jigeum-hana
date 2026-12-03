@@ -81,9 +81,10 @@ object BackupImporter {
     fun read(context: Context, file: File): BackupSnapshot {
         val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
         val snapshot: BackupSnapshot
+        val schemaVersion: Int
         try {
-            val schemaVersion = db.version
-            require(schemaVersion == BackupDatabase.LEGACY_SCHEMA_VERSION || schemaVersion == BackupDatabase.SCHEMA_VERSION)
+            schemaVersion = db.version
+            require(schemaVersion in BackupDatabase.LEGACY_SCHEMA_VERSION..BackupDatabase.SCHEMA_VERSION)
             db.rawQuery("PRAGMA application_id", null).use { require(it.moveToFirst() && it.getInt(0) == BackupDatabase.APPLICATION_ID) }
             db.rawQuery("PRAGMA quick_check", null).use { require(it.moveToFirst() && it.getString(0) == "ok") }
             db.rawQuery("PRAGMA foreign_key_check", null).use { require(!it.moveToFirst()) }
@@ -91,9 +92,10 @@ object BackupImporter {
             val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { c -> buildSet { while(c.moveToNext()) add(c.getString(0)) } }
             require(tables.containsAll(listOf("backup_info", "task_categories", "tasks", "calendar_categories", "calendar_entries", "app_settings", "focus_presets", "focus_state")))
             val noteTables = listOf("note_folders", "ordinary_notes")
-            val includesNotes = schemaVersion == BackupDatabase.SCHEMA_VERSION
+            val includesNotes = schemaVersion >= BackupDatabase.NOTES_SCHEMA_VERSION
             val includesChecklistPresets = "checklist_presets" in tables
             require(!includesChecklistPresets || includesNotes)
+            require(schemaVersion != BackupDatabase.SCHEMA_VERSION || includesChecklistPresets)
             require(if (includesNotes) tables.containsAll(noteTables) else noteTables.none { it in tables })
             db.rawQuery("SELECT name FROM sqlite_master WHERE type IN ('view','trigger')", null).use { require(!it.moveToFirst()) }
             fun <T> rows(table: String, order: String = "id", block: (Cursor) -> T): List<T> =
@@ -160,9 +162,11 @@ object BackupImporter {
                     "was_running" to c.bool("was_running"), "remaining_ms" to c.long("remaining_ms"), "elapsed_ms" to c.long("elapsed_ms"))
             }.single()
             val checklistPresets = if (includesChecklistPresets) rows("checklist_presets", "position") { c ->
-                ChecklistPreset(c.text("id"), c.text("title"), c.text("default_category_id"), c.text("last_category_id"))
+                ChecklistPreset(c.text("id"), c.text("title"), c.text("default_category_id"), c.text("last_category_id"),
+                    if (schemaVersion == BackupDatabase.SCHEMA_VERSION) c.long("deleted_at_epoch_ms") else 0L)
             } else listOf(ChecklistPreset.DEFAULT.copy(lastCategoryId = focus["selected_category_id"] as String))
-            require(categories.any { it.id == DEFAULT_CATEGORY } && noteCategories.any { it.id == NOTE_UNCATEGORIZED })
+            require(schemaVersion == BackupDatabase.SCHEMA_VERSION || categories.any { it.id == DEFAULT_CATEGORY })
+            require(noteCategories.any { it.id == NOTE_UNCATEGORIZED })
             require(categories.all { it.id.isNotBlank() && it.name.isNotBlank() } && noteCategories.all { it.id.isNotBlank() && it.name.isNotBlank() })
             require(tasks.all { it.id.isNotBlank() } && notes.all { it.id.isNotBlank() })
             if (focus["status"] != "idle") {
@@ -174,7 +178,7 @@ object BackupImporter {
         } finally { db.close() }
         // Rebuild using our own constraints: input files cannot weaken CHECK/FK constraints.
         val validated = File.createTempFile("jigeum-validate-", ".db", context.cacheDir)
-        try { BackupDatabase.write(context, validated, snapshot) } finally { SQLiteDatabase.deleteDatabase(validated) }
+        try { BackupDatabase.write(context, validated, snapshot, schemaVersion) } finally { SQLiteDatabase.deleteDatabase(validated) }
         return snapshot
     }
     private fun Cursor.text(name: String): String { val i = getColumnIndexOrThrow(name); require(getType(i) == Cursor.FIELD_TYPE_STRING); return getString(i) }

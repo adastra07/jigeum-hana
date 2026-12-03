@@ -77,6 +77,8 @@ class MainActivity : Activity() {
         window.statusBarColor = canvas; window.navigationBarColor = Color.WHITE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         store = Store(this)
+        val trashedPresetIds = store.checklistPresets(includeTrash = true).filter { it.deletedAt > 0 }.mapTo(HashSet()) { it.id }
+        if (focusInPresets(trashedPresetIds)) TimerEngine.clearFocus(this)
         noteRepository = NoteRepository(this)
         calendarUi = CalendarUi(this, noteRepository) { if (!isDestroyed) renderPage() }
         savedInstanceState?.getString("calendarMonth")?.let { calendarUi.month = java.time.YearMonth.parse(it) }
@@ -230,7 +232,10 @@ class MainActivity : Activity() {
         if (routineDay == today) return false
         routineDay = today
         val tasks = store.tasks()
-        val updated = tasks.map { it.resetRoutineIfDue(today) }
+        val lists = store.categories()
+        val active = store.checklistPresets(lists).mapTo(HashSet()) { it.id }
+        val activeLists = lists.filter { it.presetId in active }.mapTo(HashSet()) { it.id }
+        val updated = tasks.map { if (it.categoryId in activeLists) it.resetRoutineIfDue(today) else it }
         if (updated == tasks) return false
         store.saveTasks(updated)
         return true
@@ -370,10 +375,30 @@ class MainActivity : Activity() {
 
     private fun manageChecklistPreset() {
         val current = store.activeChecklistPreset()
+        val items = if (store.checklistPresets().size > 1) arrayOf("프리셋 추가", "프리셋 제목 편집", "프리셋 삭제")
+        else arrayOf("프리셋 추가", "프리셋 제목 편집")
         AlertDialog.Builder(this).setTitle(current.title)
-            .setItems(arrayOf("프리셋 추가", "프리셋 제목 편집")) { _, index ->
-                editChecklistPreset(if (index == 0) null else current)
+            .setItems(items) { _, index ->
+                if (index == 2) confirmTrashPreset(current) else editChecklistPreset(if (index == 0) null else current)
             }.setNegativeButton("닫기", null).show()
+    }
+
+    private fun focusInPresets(ids: Set<String>): Boolean {
+        if (ids.isEmpty()) return false
+        val selected = store.selected
+        val timed = store.timer.taskId
+        val lists = store.categories().filter { it.presetId in ids }.mapTo(HashSet()) { it.id }
+        return store.tasks().any { it.categoryId in lists && (it.id == selected || it.id == timed) }
+    }
+
+    private fun confirmTrashPreset(preset: ChecklistPreset) {
+        AlertDialog.Builder(this).setTitle("‘${preset.title}’ 프리셋을 휴지통으로 옮길까요?")
+            .setMessage("목록과 할 일도 함께 옮깁니다.")
+            .setNegativeButton("취소", null).setPositiveButton("이동") { _, _ ->
+                if (!store.trashChecklistPreset(preset.id, System.currentTimeMillis())) return@setPositiveButton
+                if (focusInPresets(setOf(preset.id))) clearFocus()
+                openChecklistPreset()
+            }.show()
     }
 
     private fun editChecklistPreset(original: ChecklistPreset?) {
@@ -389,7 +414,7 @@ class MainActivity : Activity() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val title = input.text.toString().trim()
                 if (title.isEmpty()) { input.error = "제목을 입력해 주세요"; return@setOnClickListener }
-                if (store.checklistPresets().any { it.title == title && it.id != original?.id }) {
+                if (store.checklistPresets(includeTrash = true).any { it.title == title && it.id != original?.id }) {
                     input.error = "이미 있는 제목입니다"; return@setOnClickListener
                 }
                 val saved = if (original == null) store.addChecklistPreset(title) else store.renameChecklistPreset(original.id, title)
@@ -474,12 +499,24 @@ class MainActivity : Activity() {
         if (trashKind == "calendar") { calendarUi.renderTrash(page); return }
         if (trashKind == "notes") { notesUi.renderTrash(page); return }
 
-        val tasks = store.tasks().filter { it.deletedAt > 0 }.sortedByDescending { it.deletedAt }
         val categories = store.categories()
-        val presets = store.checklistPresets(categories)
-        val presetNames = if (presets.size > 1) presets.associate { it.id to it.title } else emptyMap()
+        val presets = store.checklistPresets(categories, includeTrash = true)
+        val deletedPresets = presets.filter { it.deletedAt > 0 }.sortedByDescending { it.deletedAt }
+        val deletedIds = deletedPresets.mapTo(HashSet()) { it.id }
+        val active = presets.filter { it.deletedAt == 0L }
+        val presetNames = if (active.size > 1) active.associate { it.id to it.title } else emptyMap()
         val listsById = categories.associateBy { it.id }
-        TrashUi(this).render(page, tasks.map { task ->
+        val allTasks = store.tasks()
+        val tasks = allTasks.filter { it.deletedAt > 0 && listsById[it.categoryId]?.presetId !in deletedIds }.sortedByDescending { it.deletedAt }
+        val presetEntries = deletedPresets.map { preset ->
+            val lists = categories.filter { it.presetId == preset.id }.mapTo(HashSet()) { it.id }
+            val count = allTasks.count { it.categoryId in lists }
+            TrashEntry(preset.title, "목록 ${lists.size}개 · 할 일 ${count}개",
+                restore = {
+                    if (store.restoreChecklistPreset(preset.id)) { routineDay = null; renderPage() }
+                }, delete = { permanentlyDeletePreset(preset) })
+        }
+        val taskEntries = tasks.map { task ->
             val list = listsById[task.categoryId]
             val location = listOfNotNull(list?.presetId?.let(presetNames::get), list?.name ?: "할 일").joinToString(" · ")
             TrashEntry(task.text, location,
@@ -488,7 +525,8 @@ class MainActivity : Activity() {
                     val tasksNow = store.tasks().map { if (it.id == task.id) it.restore().resetRoutineIfDue(today) else it }
                     store.saveTasks(tasksNow); renderPage()
                 }, delete = { permanentlyDelete(task) })
-        }, ::emptyTrash)
+        }
+        TrashUi(this).render(page, taskEntries, presetEntries) { emptyTrash(taskEntries.size, presetEntries.size) }
     }
 
     private fun trashTask(task: Task, onMoved: () -> Unit = {}) {
@@ -502,13 +540,23 @@ class MainActivity : Activity() {
                 store.saveTasks(store.tasks().filterNot { it.id == task.id && it.deletedAt > 0 }); renderPage()
             }.show()
     }
-    private fun emptyTrash() {
-        val count = store.tasks().count { it.deletedAt > 0 }
-        if (count == 0) return
+    private fun permanentlyDeletePreset(preset: ChecklistPreset) {
+        AlertDialog.Builder(this).setTitle("‘${preset.title}’ 프리셋을 영구 삭제할까요?")
+            .setMessage("프리셋의 목록과 할 일이 모두 지워집니다.")
+            .setNegativeButton("취소", null).setPositiveButton("삭제") { _, _ ->
+                if (store.permanentlyDeleteChecklistPreset(preset.id)) renderPage()
+            }.show()
+    }
+
+    private fun emptyTrash(taskCount: Int, presetCount: Int) {
+        val included = buildList {
+            if (taskCount > 0) add("할 일 ${taskCount}개")
+            if (presetCount > 0) add("프리셋 ${presetCount}개(그 안의 목록과 할 일 포함)")
+        }.joinToString(" · ")
         AlertDialog.Builder(this).setTitle("휴지통을 비울까요?")
-            .setMessage("할 일 휴지통의 ${count}개 항목이 영구 삭제됩니다. 삭제한 항목은 복원할 수 없습니다.")
+            .setMessage("$included 항목을 영구 삭제합니다.")
             .setNegativeButton("취소", null).setPositiveButton("비우기") { _, _ ->
-                store.saveTasks(TrashOperations.empty(store.tasks())); renderPage(); toast("휴지통을 비웠습니다")
+                if (store.emptyTaskTrash()) { renderPage(); toast("휴지통을 비웠습니다") }
             }.show().apply { getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(muted) }
     }
     private fun persist(task: Task) {
@@ -716,6 +764,11 @@ class MainActivity : Activity() {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL; minimumHeight = dp(38)
         }
         body.addView(rename, LinearLayout.LayoutParams(-1, -2))
+        val move = if (store.checklistPresets().any { it.id != category.presetId }) flat("목록 이동", color = ink) {}.apply {
+            tag = "tasks:list-move"
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL; minimumHeight = dp(38)
+            body.addView(this, LinearLayout.LayoutParams(-1, -2))
+        } else null
         val delete = if (category.id != defaultId) flat("분류 삭제", color = muted) {}.apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL; minimumHeight = dp(38)
             body.addView(this, LinearLayout.LayoutParams(-1, -2))
@@ -726,6 +779,7 @@ class MainActivity : Activity() {
             dialog.dismiss()
             store.categories().firstOrNull { it.id == category.id }?.let { editCategory(it) }
         }
+        move?.setOnClickListener { dialog.dismiss(); chooseChecklistCategoryDestination(category, defaultId == category.id) }
         delete?.setOnClickListener {
             dialog.dismiss()
             AlertDialog.Builder(this).setTitle("분류를 삭제할까요?")
@@ -735,6 +789,31 @@ class MainActivity : Activity() {
                 }.show()
         }
         fitTextControls(body)
+        dialog.show()
+    }
+    private fun chooseChecklistCategoryDestination(category: TaskCategory, isDefault: Boolean) {
+        val destinations = store.checklistPresets().filter { it.id != category.presetId }
+        if (destinations.isEmpty()) return
+        var selected = -1
+        val title = if (isDefault) "기본 목록을 옮길 프리셋" else "‘${category.name}’ 옮길 프리셋"
+        val dialog = AlertDialog.Builder(this).setTitle(title)
+            .setSingleChoiceItems(destinations.map { it.title }.toTypedArray(), -1) { picker, index ->
+                selected = index
+                (picker as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+            }.setNegativeButton("취소", null).setPositiveButton("이동", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                isEnabled = false
+                setOnClickListener {
+                    val target = destinations.getOrNull(selected) ?: return@setOnClickListener
+                    val moved = store.moveChecklistCategory(category.id, target.id)
+                    if (moved == null) { toast("목록을 옮기지 못했습니다"); return@setOnClickListener }
+                    dialog.dismiss()
+                    openChecklistPreset()
+                    toast("‘${moved.name}’ 목록을 ‘${target.title}’로 옮겼습니다")
+                }
+            }
+        }
         dialog.show()
     }
     private fun renderSettings() {

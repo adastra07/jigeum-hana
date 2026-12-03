@@ -25,13 +25,13 @@ data class TaskCategory(val id: String = UUID.randomUUID().toString(), val name:
                         val presetId: String = DEFAULT_CHECKLIST_PRESET)
 
 data class ChecklistPreset(val id: String, val title: String, val defaultCategoryId: String,
-                           val lastCategoryId: String = defaultCategoryId) {
+                           val lastCategoryId: String = defaultCategoryId, val deletedAt: Long = 0) {
     companion object { val DEFAULT = ChecklistPreset(DEFAULT_CHECKLIST_PRESET, "체크리스트", DEFAULT_CATEGORY) }
 }
 
 internal fun encodeChecklistPresets(presets: List<ChecklistPreset>): String = JSONArray().apply {
     presets.forEach { put(JSONObject().put("id", it.id).put("title", it.title).put("defaultCategoryId", it.defaultCategoryId)
-        .put("lastCategoryId", it.lastCategoryId)) }
+        .put("lastCategoryId", it.lastCategoryId).put("deletedAt", it.deletedAt)) }
 }.toString()
 
 internal fun encodeTaskCategories(categories: List<TaskCategory>): String = JSONArray().apply {
@@ -163,10 +163,11 @@ class Store(context: Context) {
             if (id.isBlank() || name.isBlank()) null else TaskCategory(id, name, o.optString("template"),
                 o.optString("presetId", DEFAULT_CHECKLIST_PRESET))
         }.distinctBy { it.id }
-        if (result.any { it.id == DEFAULT_CATEGORY }) result else listOf(TaskCategory(DEFAULT_CATEGORY, "할 일")) + result
+        if (result.isNotEmpty() && (prefs.contains("checklistPresets") || result.any { it.id == DEFAULT_CATEGORY })) result
+        else listOf(TaskCategory(DEFAULT_CATEGORY, "할 일")) + result
     }.getOrDefault(listOf(TaskCategory(DEFAULT_CATEGORY, "할 일")))
 
-    fun checklistPresets(categories: List<TaskCategory> = categories()): List<ChecklistPreset> {
+    fun checklistPresets(categories: List<TaskCategory> = categories(), includeTrash: Boolean = false): List<ChecklistPreset> {
         val saved = runCatching {
             val values = JSONArray(prefs.getString("checklistPresets", "[]"))
             (0 until values.length()).mapNotNull { index ->
@@ -175,15 +176,15 @@ class Store(context: Context) {
                 val title = value.optString("title")
                 val defaultId = value.optString("defaultCategoryId")
                 if (id.isBlank() || title.isBlank() || categories.none { it.id == defaultId && it.presetId == id }) null
-                else ChecklistPreset(id, title, defaultId, value.optString("lastCategoryId", defaultId))
+                else ChecklistPreset(id, title, defaultId, value.optString("lastCategoryId", defaultId), value.optLong("deletedAt").coerceAtLeast(0))
             }.distinctBy { it.id }
         }.getOrDefault(emptyList())
-        val all = if (saved.any { it.id == DEFAULT_CHECKLIST_PRESET }) saved else listOf(ChecklistPreset.DEFAULT) + saved
+        val all = saved.ifEmpty { listOf(ChecklistPreset.DEFAULT) }
         val selected = category
-        return all.map { preset ->
+        return all.filter { includeTrash || it.deletedAt == 0L }.map { preset ->
             val lists = categories.filter { it.presetId == preset.id }
             val last = when {
-                lists.any { it.id == selected } -> selected
+                preset.deletedAt == 0L && lists.any { it.id == selected } -> selected
                 lists.any { it.id == preset.lastCategoryId } -> preset.lastCategoryId
                 else -> preset.defaultCategoryId
             }
@@ -194,26 +195,22 @@ class Store(context: Context) {
     fun activeChecklistPreset(): ChecklistPreset {
         val categories = categories()
         val selected = categories.firstOrNull { it.id == category }?.presetId ?: DEFAULT_CHECKLIST_PRESET
-        return checklistPresets(categories).firstOrNull { it.id == selected } ?: ChecklistPreset.DEFAULT
+        val presets = checklistPresets(categories)
+        return presets.firstOrNull { it.id == selected } ?: presets.firstOrNull() ?: ChecklistPreset.DEFAULT
     }
 
-    fun checklistCategories(): List<TaskCategory> {
-        val all = categories()
-        val selected = category
-        val id = all.firstOrNull { it.id == selected }?.presetId ?: DEFAULT_CHECKLIST_PRESET
-        return all.filter { it.presetId == id }
-    }
+    fun checklistCategories(): List<TaskCategory> = categories().filter { it.presetId == activeChecklistPreset().id }
 
     fun selectChecklistPreset(id: String): Boolean {
-        val presets = checklistPresets()
-        val target = presets.firstOrNull { it.id == id } ?: return false
+        val presets = checklistPresets(includeTrash = true)
+        val target = presets.firstOrNull { it.id == id && it.deletedAt == 0L } ?: return false
         return prefs.edit().putString("checklistPresets", encodeChecklistPresets(presets))
             .putString("category", target.lastCategoryId).commit()
     }
 
     fun addChecklistPreset(title: String): Boolean {
         val all = categories()
-        val presets = checklistPresets(all)
+        val presets = checklistPresets(all, includeTrash = true)
         val id = UUID.randomUUID().toString()
         val default = TaskCategory(name = "할 일", presetId = id)
         return prefs.edit().putString("checklistPresets", encodeChecklistPresets(presets + ChecklistPreset(id, title, default.id)))
@@ -221,21 +218,22 @@ class Store(context: Context) {
     }
 
     fun renameChecklistPreset(id: String, title: String): Boolean {
-        val presets = checklistPresets()
+        val presets = checklistPresets(includeTrash = true)
+        if (presets.none { it.id == id && it.deletedAt == 0L }) return false
         return prefs.edit().putString("checklistPresets", encodeChecklistPresets(presets.map {
             if (it.id == id) it.copy(title = title) else it
         })).commit()
     }
 
     fun saveCategories(categories: List<TaskCategory>) {
-        require(categories.any { it.id == DEFAULT_CATEGORY })
+        require(checklistPresets(includeTrash = true).all { preset -> categories.any { it.id == preset.defaultCategoryId && it.presetId == preset.id } })
         prefs.edit().putString("categories", encodeTaskCategories(categories)).commit()
     }
     fun removeCategory(id: String) {
         val all = categories()
         val removed = all.firstOrNull { it.id == id } ?: return
-        val presets = checklistPresets(all)
-        val preset = presets.first { it.id == removed.presetId }
+        val presets = checklistPresets(all, includeTrash = true)
+        val preset = presets.firstOrNull { it.id == removed.presetId && it.deletedAt == 0L } ?: return
         val defaultId = preset.defaultCategoryId
         require(id != defaultId)
         val tasks = tasks().map { if (it.categoryId == id) it.copy(categoryId = defaultId) else it }
@@ -246,6 +244,81 @@ class Store(context: Context) {
             .putString("checklistPresets", encodeChecklistPresets(updatedPresets))
         if (category == id) edit.putString("category", defaultId)
         edit.commit()
+    }
+
+    fun moveChecklistCategory(id: String, destinationId: String): TaskCategory? {
+        val lists = categories()
+        val list = lists.firstOrNull { it.id == id } ?: return null
+        if (list.presetId == destinationId) return null
+        val presets = checklistPresets(lists, includeTrash = true)
+        val source = presets.firstOrNull { it.id == list.presetId && it.deletedAt == 0L } ?: return null
+        if (presets.none { it.id == destinationId && it.deletedAt == 0L }) return null
+        val remaining = lists.filter { it.id != id }
+        val moved = list.copy(presetId = destinationId, name = availableListName(list.name, remaining, destinationId))
+        val replacement = if (source.defaultCategoryId == id) TaskCategory(
+            name = availableListName("할 일", remaining, source.id), presetId = source.id
+        ) else null
+        val defaultId = replacement?.id ?: source.defaultCategoryId
+        val updatedSource = source.copy(defaultCategoryId = defaultId,
+            lastCategoryId = if (source.lastCategoryId == id) defaultId else source.lastCategoryId)
+        val updatedLists = (if (replacement == null) remaining else lists.map { if (it.id == id) replacement else it }) + moved
+        val edit = prefs.edit().putString("categories", encodeTaskCategories(updatedLists))
+            .putString("checklistPresets", encodeChecklistPresets(presets.map { if (it.id == source.id) updatedSource else it }))
+        if (category == id) edit.putString("category", defaultId)
+        return moved.takeIf { edit.commit() }
+    }
+
+    private fun availableListName(name: String, lists: List<TaskCategory>, presetId: String): String {
+        val occupied = lists.filter { it.presetId == presetId }.mapTo(HashSet()) { it.name }
+        if (name !in occupied) return name
+        var number = 2
+        while (true) {
+            val suffix = " (${number++})"
+            val stem = name.take(24 - suffix.length).dropLastWhile { it.isHighSurrogate() }.trimEnd()
+            val candidate = stem + suffix
+            if (candidate !in occupied) return candidate
+        }
+    }
+
+    fun trashChecklistPreset(id: String, now: Long): Boolean {
+        val presets = checklistPresets(includeTrash = true)
+        val active = presets.filter { it.deletedAt == 0L }
+        val index = active.indexOfFirst { it.id == id }
+        if (active.size < 2 || index < 0) return false
+        val edit = prefs.edit().putString("checklistPresets", encodeChecklistPresets(presets.map {
+            if (it.id == id) it.copy(deletedAt = now.coerceAtLeast(1)) else it
+        }))
+        if (activeChecklistPreset().id == id) edit.putString("category", active[(index + 1) % active.size].lastCategoryId)
+        return edit.commit()
+    }
+
+    fun restoreChecklistPreset(id: String): Boolean {
+        val presets = checklistPresets(includeTrash = true)
+        if (presets.none { it.id == id && it.deletedAt > 0 }) return false
+        return prefs.edit().putString("checklistPresets", encodeChecklistPresets(presets.map {
+            if (it.id == id) it.copy(deletedAt = 0) else it
+        })).commit()
+    }
+
+    fun permanentlyDeleteChecklistPreset(id: String): Boolean {
+        val presets = checklistPresets(includeTrash = true)
+        if (presets.none { it.id == id && it.deletedAt > 0 }) return false
+        return purgeTaskTrash(presets, setOf(id), emptyAll = false)
+    }
+
+    fun emptyTaskTrash(): Boolean {
+        val presets = checklistPresets(includeTrash = true)
+        val removed = presets.filter { it.deletedAt > 0 }.mapTo(HashSet()) { it.id }
+        return purgeTaskTrash(presets, removed, emptyAll = true)
+    }
+
+    private fun purgeTaskTrash(presets: List<ChecklistPreset>, removed: Set<String>, emptyAll: Boolean): Boolean {
+        val lists = categories()
+        val removedLists = lists.filter { it.presetId in removed }.mapTo(HashSet()) { it.id }
+        val remainingTasks = tasks().filterNot { it.categoryId in removedLists || (emptyAll && it.deletedAt > 0) }
+        return prefs.edit().putString("tasks", TaskCodec.encode(remainingTasks))
+            .putString("categories", encodeTaskCategories(lists.filterNot { it.id in removedLists }))
+            .putString("checklistPresets", encodeChecklistPresets(presets.filterNot { it.id in removed })).commit()
     }
     fun tasks(): MutableList<Task> = try { TaskCodec.decode(prefs.getString("tasks", "[]").orEmpty()) }
         catch (_: org.json.JSONException) { mutableListOf() }

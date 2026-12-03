@@ -55,6 +55,11 @@ data class BackupSnapshot(
             }
             require(categoryIds.distinct().size == categoryIds.size) { "Duplicate category IDs" }
             val categories = store.categories()
+            val checklistPresets = store.checklistPresets(categories, includeTrash = true)
+            val activePresets = checklistPresets.filter { it.deletedAt == 0L }
+            val activeIds = activePresets.mapTo(HashSet()) { it.id }
+            val selectedCategory = categories.firstOrNull { it.id == store.category && it.presetId in activeIds }?.id
+                ?: activePresets.first().lastCategoryId
             val repo = NoteRepository(context)
             val calendarCategories: List<NoteCategory>
             val entries: List<Note>
@@ -89,17 +94,18 @@ data class BackupSnapshot(
                     "last_calendar_category_id" to store.lastCalendarCategory.takeIf { id -> calendarCategories.any { it.id == id } }.orEmpty()),
                 store.presets.toList(), mapOf(
                     "selected_task_id" to store.selected.takeIf { it in ids },
-                    "selected_category_id" to store.category.takeIf { id -> categories.any { it.id == id } }.orEmpty().ifEmpty { DEFAULT_CATEGORY },
+                    "selected_category_id" to selectedCategory,
                     "timer_task_id" to timer.taskId.takeIf { it in ids }, "title" to timer.title,
                     "mode" to timer.mode, "status" to status, "was_running" to (timer.status == "running"),
-                    "remaining_ms" to remaining, "elapsed_ms" to elapsed), notes, store.checklistPresets(categories))
+                    "remaining_ms" to remaining, "elapsed_ms" to elapsed), notes, checklistPresets)
         }
     }
 }
 
 object BackupDatabase {
     const val LEGACY_SCHEMA_VERSION = 1
-    const val SCHEMA_VERSION = 2
+    const val NOTES_SCHEMA_VERSION = 2
+    const val SCHEMA_VERSION = 3
     const val APPLICATION_ID = 0x4a484e41
     private fun values(fields: Map<String, Any?>) = ContentValues().apply {
         fields.forEach { (key, value) -> when (value) {
@@ -111,16 +117,23 @@ object BackupDatabase {
             else -> error("Unsupported backup value")
         } }
     }
-    fun write(context: Context, file: File, snapshot: BackupSnapshot) {
+    fun write(context: Context, file: File, snapshot: BackupSnapshot,
+              schemaVersion: Int = if (snapshot.notes == null) LEGACY_SCHEMA_VERSION else SCHEMA_VERSION) {
         require(!file.exists() || file.length() == 0L) { "Backup destination is not empty" }
         val notes = snapshot.notes
-        val schemaVersion = if (notes == null) LEGACY_SCHEMA_VERSION else SCHEMA_VERSION
+        require(schemaVersion in LEGACY_SCHEMA_VERSION..SCHEMA_VERSION)
+        require((notes == null) == (schemaVersion == LEGACY_SCHEMA_VERSION))
         if (notes != null) {
             val calendarIds = snapshot.entries.map { it.id }.toSet()
             require(notes.memos.none { it.id in calendarIds }) { "Duplicate memo and calendar entry ID" }
             val categories = snapshot.taskCategories.associateBy { it.id }
             val presets = snapshot.checklistPresets.associateBy { it.id }
-            require(presets[DEFAULT_CHECKLIST_PRESET]?.defaultCategoryId == DEFAULT_CATEGORY)
+            if (schemaVersion == NOTES_SCHEMA_VERSION) {
+                require(presets[DEFAULT_CHECKLIST_PRESET]?.defaultCategoryId == DEFAULT_CATEGORY)
+                require(presets.values.none { it.deletedAt != 0L })
+            }
+            val selected = categories[snapshot.focus["selected_category_id"] as? String]
+            require(presets[selected?.presetId]?.deletedAt == 0L) { "Selected checklist preset must be active" }
             require(snapshot.taskCategories.all { it.presetId in presets })
             require(snapshot.checklistPresets.all { preset ->
                 categories[preset.defaultCategoryId]?.presetId == preset.id && categories[preset.lastCategoryId]?.presetId == preset.id
@@ -139,6 +152,7 @@ object BackupDatabase {
                 }
                 applySchema("backup-schema-v1.sql")
                 if (notes != null) applySchema("backup-schema-v2-extension.sql")
+                if (schemaVersion == SCHEMA_VERSION) applySchema("backup-schema-v3-extension.sql")
                 db.version = schemaVersion
                 db.execSQL("PRAGMA application_id=$APPLICATION_ID")
                 fun insert(table: String, fields: Map<String, Any?>) { db.insertOrThrow(table, null, values(fields)) }
@@ -149,8 +163,9 @@ object BackupDatabase {
                     insert("task_categories", if (notes == null) fields else fields + mapOf("template_text" to c.template, "preset_id" to c.presetId))
                 }
                 if (notes != null) snapshot.checklistPresets.forEachIndexed { index, preset ->
-                    insert("checklist_presets", mapOf("id" to preset.id, "title" to preset.title, "position" to index,
-                        "default_category_id" to preset.defaultCategoryId, "last_category_id" to preset.lastCategoryId))
+                    val fields = mapOf("id" to preset.id, "title" to preset.title, "position" to index,
+                        "default_category_id" to preset.defaultCategoryId, "last_category_id" to preset.lastCategoryId)
+                    insert("checklist_presets", if (schemaVersion == SCHEMA_VERSION) fields + ("deleted_at_epoch_ms" to preset.deletedAt) else fields)
                 }
                 snapshot.tasks.forEachIndexed { i, t ->
                     val fields = mapOf("id" to t.id, "title" to t.text, "category_id" to t.categoryId,

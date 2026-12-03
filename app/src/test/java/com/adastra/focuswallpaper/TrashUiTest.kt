@@ -1,6 +1,8 @@
 package com.adastra.focuswallpaper
 
 import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -97,5 +99,68 @@ class TrashUiTest {
         assertTrue(store.tasks().single().deletedAt > 0)
         assertNotNull(tagged(root, "trash:empty"))
         repo.close(); controller.pause().stop().destroy()
+    }
+
+    @Test fun deletedPresetHasItsOwnCardAndRestoreAndEmptyRespectsItsContents() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val root = activity.window.decorView
+        val store = Store(activity)
+        val first = store.activeChecklistPreset()
+        assertFalse(store.trashChecklistPreset(first.id, 1))
+        assertTrue(store.addChecklistPreset("업무"))
+        val work = store.activeChecklistPreset()
+        val stored = Task(id = "stored", text = "숨긴 할 일", stopwatchMs = 55)
+        val earlierTrash = Task(id = "earlier-trash", text = "프리셋에서 삭제한 항목", deletedAt = 10)
+        val workTrash = Task(id = "work-trash", text = "업무에서 삭제한 항목", categoryId = work.defaultCategoryId, deletedAt = 20)
+        val workTask = Task(id = "work", text = "남길 업무", categoryId = work.defaultCategoryId)
+        val tasks = listOf(stored, earlierTrash, workTrash, workTask)
+        store.saveTasks(tasks)
+        assertTrue(store.selectChecklistPreset(first.id))
+        store.selected = stored.id
+        tagged(root, "nav:calendar").performClick()
+        tagged(root, "nav:tasks").performClick()
+        tagged(root, "tasks:preset-cycle").performLongClick()
+        ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 2, 2)
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        measure(root)
+        assertEquals(work.id, store.activeChecklistPreset().id)
+        assertTrue(store.selected.isEmpty())
+        assertFalse(store.selectChecklistPreset(first.id))
+        assertFalse(store.trashChecklistPreset(work.id, 1))
+        assertEquals(tasks, store.tasks())
+
+        tagged(root, "nav:trash").performClick()
+        tagged(root, "trash:filter:tasks").performClick()
+        measure(root)
+        val card = tagged(root, "trash:presets:card")
+        assertEquals(Color.WHITE, (card.background as GradientDrawable).color!!.defaultColor)
+        assertTrue(card.elevation > 0)
+        assertTrue(geometry(card)[1] + card.height < geometry(tagged(root, "trash:card"))[1])
+        assertEquals(first.title, (tagged(root, "trash:presets:title:0") as TextView).text)
+        assertEquals("목록 1개 · 할 일 2개", (tagged(root, "trash:presets:detail:0") as TextView).text)
+        assertEquals(workTrash.text, (tagged(root, "trash:title:0") as TextView).text)
+        assertNull(find(root) { it.tag == "trash:title:1" })
+        tagged(root, "trash:presets:restore:0").performClick()
+        measure(root)
+        assertNull(find(root) { it.tag == "trash:presets:card" })
+        assertEquals(earlierTrash.text, (tagged(root, "trash:title:1") as TextView).text)
+        assertEquals(tasks, store.tasks())
+
+        assertTrue(store.trashChecklistPreset(first.id, 30))
+        tagged(root, "nav:calendar").performClick()
+        tagged(root, "nav:trash").performClick()
+        find(root) { it is TextView && it.text.toString() == "휴지통 비우기" }!!.performClick()
+        val confirm = ShadowAlertDialog.getLatestAlertDialog()
+        val message = confirm.findViewById<TextView>(android.R.id.message).text.toString()
+        assertTrue(message.contains("할 일 1개"))
+        assertTrue(message.contains("프리셋 1개(그 안의 목록과 할 일 포함)"))
+        confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        measure(root)
+        assertNotNull(tagged(root, "trash:empty"))
+        assertEquals(listOf(work.id), store.checklistPresets(includeTrash = true).map { it.id })
+        assertEquals(listOf(work.defaultCategoryId), store.categories().map { it.id })
+        assertEquals(listOf(workTask), store.tasks())
+        controller.pause().stop().destroy()
     }
 }
