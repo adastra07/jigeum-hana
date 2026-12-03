@@ -15,7 +15,8 @@
 | 테이블 | 저장 내용 및 규칙 |
 |---|---|
 | `backup_info` | `id=1` 한 행. `format`, `schema_version`, `app_version`, `created_at_epoch_ms` |
-| `task_categories` | 목록 `id`, `name`, `position`, `template_text`(선택적 확장). 기본 목록 ID는 `default`. 목록 순서대로 position=0부터 |
+| `task_categories` | 목록 `id`, `name`, `position`, `template_text`, `preset_id`(선택적 확장). 첫 프리셋의 기본 목록 ID는 `default`다. 목록 순서대로 position=0부터 |
+| `checklist_presets` (형식 2 선택적 확장) | 체크리스트 프리셋 `id`, `title`, `position`, `default_category_id`, `last_category_id`. |
 | `tasks` | `id`, `title`, `category_id`, `position`, `completed`, `focus_mode`, `focus_minutes`, `stopwatch_elapsed_ms`, `deleted_at_epoch_ms`, `completed_at_epoch_ms`. 고정·루틴의 선택적 확장 열은 아래 v1.35 항목을 참고한다. |
 | `calendar_categories` | `id`, `name`, `color_argb`, `position`. 미분류 ID는 `uncategorized`. 분류 순서 보존 |
 | `calendar_entries` | `id`, `title`, `body`, `category_id`, `start_date`, `end_date`, `start_minute`, `end_minute`, `deleted_at_epoch_ms`, `created_at_epoch_ms`, `updated_at_epoch_ms`, `body_format` |
@@ -81,3 +82,9 @@ v1.26에서 내보내기를, v1.27에서 가져오기를 도입했다. v1.32부�
 | `tasks.routine_starts_on` | 루틴 설정일 `YYYY-MM-DD`. 일 간격의 기준 날짜다. |
 | `tasks.routine_skip_short_months` | 매월 해당 날짜가 없는 달을 1이면 건너뛰고 0이면 말일에 적용한다. |
 | `tasks.routine_reset_on` | 완료 체크를 풀 다음 현지 날짜 `YYYY-MM-DD`. 앱에서 해당 날짜에 도달한 체크를 해제한다. |
+
+### v1.36 체크리스트 프리셋 확장
+
+`task_categories.preset_id`는 `checklist_presets.id`와 연결된다. 프리셋 기본 목록과 마지막 목록은 각각 `default_category_id`, `last_category_id`로 보존하며 둘 다 해당 프리셋에 속한다. 앱에서 활성 프리셋을 고르는 기준은 `focus_state.selected_category_id`가 속한 프리셋이다. 프리셋의 순환 순서는 `checklist_presets.position`으로 보존한다.
+
+이 확장 없이 저장한 이전 형식 1·2의 목록과 할 일은 첫 프리셋 `default`에 들어간다. 그 프리셋은 제목 ‘체크리스트’, 기본 목록 ID `default`, 마지막 목록은 기존 `selected_category_id`를 사용한다. 기존 형식 2를 지원하는 구버전은 목록과 할 일의 기존 열을 가져온다.

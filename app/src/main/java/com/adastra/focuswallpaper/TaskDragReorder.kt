@@ -15,23 +15,23 @@ import android.widget.ScrollView
 
 /** A native drag session with a fixed-X preview drawn inside the list viewport. */
 class TaskDragReorder(
-    private val card: LinearLayout,
+    private val cards: List<LinearLayout>,
     private val scroll: ScrollView,
-    private val settled: () -> Unit = {},
     private val save: (List<String>) -> Unit
 ) {
     private val overlayHost = scroll.parent as ViewGroup
-    private val rows = mutableListOf<Pair<String, View>>()
+    private val rows = mutableMapOf<View, String>()
     private val groups = mutableMapOf<View, TaskOrder.Group>()
     private var range = IntRange.EMPTY
     private var dragged: View? = null
+    private var dragCard: LinearLayout? = null
     private var original = emptyList<View>()
     private var pointerY = 0f
     private var grabY = 0f
     private var preview: BitmapDrawable? = null
     private var previewLeft = 0
     private var scrolling = false
-    private val edge = 56 * card.resources.displayMetrics.density
+    private val edge = 56 * scroll.resources.displayMetrics.density
     private fun screenPosition(view: View) = IntArray(2).also { view.getLocationOnScreen(it) }
     private val scrollTick = object : Runnable {
         override fun run() {
@@ -45,6 +45,10 @@ class TaskDragReorder(
             if (speed != 0) { scroll.scrollBy(0, speed); move() }
             scroll.postDelayed(this, 24)
         }
+    }
+    private val detachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Unit
+        override fun onViewDetachedFromWindow(view: View) = finishDrag()
     }
     init {
         // Listen across the viewport; horizontal finger motion never moves or cancels the row.
@@ -63,38 +67,50 @@ class TaskDragReorder(
                         pointerY = screenPosition(scroll)[1] + event.y
                         move()
                         stopScrolling()
+                        val card = dragCard ?: return@setOnDragListener false
                         val y = pointerY - screenPosition(card)[1]
                         if (y in 0f..card.height.toFloat()) {
-                            save((0 until card.childCount).map { index -> rows.first { it.second === card.getChildAt(index) }.first })
+                            save(cards.flatMap { group -> (0 until group.childCount).mapNotNull { rows[group.getChildAt(it)] } })
                             true
                         } else false
                     }
                     DragEvent.ACTION_DRAG_ENDED -> {
-                        stopScrolling()
                         if (!event.result) {
-                            card.removeAllViews()
-                            original.forEach { card.addView(it) }
+                            dragCard?.let { card ->
+                                card.removeAllViews()
+                                original.forEach { card.addView(it) }
+                            }
                         }
-                        releasePreview()
-                        dragged?.alpha = 1f
-                        dragged?.isPressed = false
-                        dragged = null
-                        scroll.requestDisallowInterceptTouchEvent(false)
-                        if (event.result) settled()
+                        finishDrag()
                         true
                     }
                     else -> true
                 }
             }
         }
-        scroll.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) = Unit
-            override fun onViewDetachedFromWindow(view: View) { stopScrolling(); releasePreview() }
-        })
+        scroll.addOnAttachStateChangeListener(detachListener)
+    }
+
+    fun dispose() {
+        scroll.setOnDragListener(null)
+        scroll.removeOnAttachStateChangeListener(detachListener)
+        finishDrag()
+    }
+
+    private fun finishDrag() {
+        stopScrolling()
+        releasePreview()
+        dragged?.let { row ->
+            row.alpha = 1f
+            row.isPressed = false
+            scroll.requestDisallowInterceptTouchEvent(false)
+        }
+        dragged = null
+        dragCard = null
     }
     @SuppressLint("ClickableViewAccessibility") // Observation only; normal click and long-click handling stays native.
     internal fun attach(id: String, row: View, title: View, group: TaskOrder.Group) {
-        rows.add(id to row)
+        rows[row] = id
         groups[row] = group
         val observeTouch = View.OnTouchListener { _, event ->
             if (dragged == null) {
@@ -114,6 +130,8 @@ class TaskDragReorder(
         title.setOnTouchListener(observeTouch)
         val begin = View.OnLongClickListener {
             if (row.width <= 0 || row.height <= 0) return@OnLongClickListener false
+            val card = row.parent as? LinearLayout ?: return@OnLongClickListener false
+            dragCard = card
             original = (0 until card.childCount).map { card.getChildAt(it) }
             range = original.indexOfFirst { groups[it] == group }..original.indexOfLast { groups[it] == group }
             dragged = row
@@ -146,7 +164,7 @@ class TaskDragReorder(
                 updatePreview()
                 scroll.requestDisallowInterceptTouchEvent(true)
                 true
-            } else { releasePreview(); dragged = null; false }
+            } else { releasePreview(); dragged = null; dragCard = null; false }
         }
         row.setOnLongClickListener(begin)
         title.setOnLongClickListener(begin)
@@ -158,6 +176,7 @@ class TaskDragReorder(
     }
     private fun move() {
         val row = dragged ?: return
+        val card = dragCard ?: return
         updatePreview()
         // Wait for row bounds to catch up after a swap or a scroll layout pass.
         if (card.isLayoutRequested) return

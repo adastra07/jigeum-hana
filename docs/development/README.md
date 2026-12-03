@@ -16,7 +16,7 @@ Kotlin 소스는 [focuswallpaper](../../app/src/main/java/com/adastra/focuswallp
 
 | 작업 | 먼저 볼 파일 | 관련 동작 |
 |---|---|---|
-| 체크리스트·설정 | `MainActivity.kt`, `Store.kt`, `TaskOrder.kt`, `TaskDragReorder.kt` | 첫 줄 체크박스, 목록 전환과 템플릿, 상단 고정, SharedPreferences의 기준 순서와 드래그 |
+| 체크리스트·설정 | `MainActivity.kt`, `Store.kt`, `TaskOrder.kt`, `TaskDragReorder.kt` | 첫 줄 체크박스, 프리셋과 목록별 템플릿, 별도의 고정 카드, SharedPreferences의 기준 순서와 드래그 |
 | 할 일 루틴 | `TaskRoutine.kt`, `TaskRoutineEditor.kt`, `MainActivity.kt`, `TaskOrder.kt` | 설정일 기준 반복, 짧은 달 처리, 기기 현지 날짜 변경 시 완료 체크 해제 |
 | 목록·분류 전환 | `CategoryStrip.kt`, `CategoryOrderControls.kt`, `StartupSelection.kt` | 두 화면의 공통 조작, 첫 실행과 탭 복귀의 선택 차이 |
 | 집중·기기 연동 | `TimerState.kt`, `TimerEngine.kt`, `WallpaperRenderer.kt` | 측정 상태, 완료 알람·알림 조작, 홈·잠금 배경 적용과 문구 제거 |
@@ -29,6 +29,7 @@ Kotlin 소스는 [focuswallpaper](../../app/src/main/java/com/adastra/focuswallp
 
 - **항목과 목록의 정렬** — 할 일은 항목의 중심이 이웃 행에 들어갈 때 이동한다. 대화에서 요청한 상단 목록·분류의 드래그 정렬은 후속 항목이다. v1.31의 두 화면은 이름을 길게 누른 뒤 같은 화살표 컨트롤을 쓴다.
 - **체크리스트의 고정과 루틴** — 완료한 고정 항목은 고정 그룹 안에서 완료순으로 내려가고, 드래그는 같은 그룹의 기준 슬롯을 사용한다. 완료 정렬 값 `completedAt`과 다음 체크 해제일 `routineResetOn`을 따로 기록한다. 날짜 변경 또는 다음 앱 실행 시 기한에 도달한 체크만 풀고 집중과 시간 기록은 보존한다. [루틴 테스트](../../app/src/test/java/com/adastra/focuswallpaper/TaskRoutineTest.kt) · [화면 테스트](../../app/src/test/java/com/adastra/focuswallpaper/ChecklistAndHeaderTest.kt)
+- **체크리스트 프리셋** — 목록이 프리셋 ID를 가지며 할 일은 기존 목록 ID로 연결한다. 기존 목록·할 일은 기본 프리셋으로 읽는다. 목록을 삭제하면 해당 프리셋 기본 목록으로 항목을 옮긴다. 프리셋 전환 때 마지막 목록을 복원하며, 집중 선택과 측정은 앱 전체에서 유지한다. [백업 테스트](../../app/src/test/java/com/adastra/focuswallpaper/BackupImporterTest.kt)
 - **시작과 복귀** — 시작 선택의 초기값은 체크리스트 ‘이전 선택’, 캘린더 ‘맨 왼쪽’, 노트 ‘최근 메모’다. 캘린더에서 ‘기본’은 미분류, ‘맨 왼쪽’은 모두다. 숨기거나 삭제한 선택은 보이는 첫 항목으로 대체한다. 노트에서 ‘폴더’를 고르면 최상위에서 시작한다. 같은 실행 중 탭을 오가면 보던 위치를 유지한다.
 - **노트 폴더와 휴지통** — 폴더 ID와 상위 폴더 ID로 계층을 유지한다. 폴더를 휴지통으로 보내면 하위 내용은 숨기고 각각의 소속과 삭제 상태를 보존한다. 폴더 복원 시 이전에 삭제한 내용은 휴지통에서 따로 복원한다. 노트 휴지통 영구 삭제는 할 일과 캘린더에 영향을 주지 않는다.
 - **노트 이동** — 폴더 이동은 하위 폴더의 상대 구조와 휴지통 상태를 보존한다. 이름이 겹치면 번호를 붙이고, 현재 위치·자기 자신·하위 폴더는 이동 대상에서 제외한다. 여러 메모의 이동은 한 트랜잭션 안에서 소속만 바꾼다. [저장소 테스트](../../app/src/test/java/com/adastra/focuswallpaper/NoteRepositoryTest.kt)

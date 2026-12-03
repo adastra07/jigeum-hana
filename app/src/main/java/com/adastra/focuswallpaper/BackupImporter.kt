@@ -92,6 +92,8 @@ object BackupImporter {
             require(tables.containsAll(listOf("backup_info", "task_categories", "tasks", "calendar_categories", "calendar_entries", "app_settings", "focus_presets", "focus_state")))
             val noteTables = listOf("note_folders", "ordinary_notes")
             val includesNotes = schemaVersion == BackupDatabase.SCHEMA_VERSION
+            val includesChecklistPresets = "checklist_presets" in tables
+            require(!includesChecklistPresets || includesNotes)
             require(if (includesNotes) tables.containsAll(noteTables) else noteTables.none { it in tables })
             db.rawQuery("SELECT name FROM sqlite_master WHERE type IN ('view','trigger')", null).use { require(!it.moveToFirst()) }
             fun <T> rows(table: String, order: String = "id", block: (Cursor) -> T): List<T> =
@@ -103,7 +105,8 @@ object BackupImporter {
             val categories = rows("task_categories", "position") { c ->
                 val template = if (c.getColumnIndex("template_text") < 0) "" else c.text("template_text")
                 require(template.length <= 200)
-                TaskCategory(c.text("id"), c.text("name"), template)
+                TaskCategory(c.text("id"), c.text("name"), template,
+                    if (includesChecklistPresets) c.text("preset_id") else DEFAULT_CHECKLIST_PRESET)
             }
             val tasks = rows("tasks", "position") { c ->
                 val mode = c.text("focus_mode"); val minutes = c.int("focus_minutes")
@@ -156,6 +159,9 @@ object BackupImporter {
                     "timer_task_id" to c.optionalText("timer_task_id"), "title" to c.text("title"), "mode" to c.text("mode"), "status" to c.text("status"),
                     "was_running" to c.bool("was_running"), "remaining_ms" to c.long("remaining_ms"), "elapsed_ms" to c.long("elapsed_ms"))
             }.single()
+            val checklistPresets = if (includesChecklistPresets) rows("checklist_presets", "position") { c ->
+                ChecklistPreset(c.text("id"), c.text("title"), c.text("default_category_id"), c.text("last_category_id"))
+            } else listOf(ChecklistPreset.DEFAULT.copy(lastCategoryId = focus["selected_category_id"] as String))
             require(categories.any { it.id == DEFAULT_CATEGORY } && noteCategories.any { it.id == NOTE_UNCATEGORIZED })
             require(categories.all { it.id.isNotBlank() && it.name.isNotBlank() } && noteCategories.all { it.id.isNotBlank() && it.name.isNotBlank() })
             require(tasks.all { it.id.isNotBlank() } && notes.all { it.id.isNotBlank() })
@@ -163,7 +169,8 @@ object BackupImporter {
                 val task = tasks.single { it.id == focus["timer_task_id"] }
                 require(task.deletedAt == 0L && task.hasClock && task.stopwatch == (focus["mode"] == "stopwatch"))
             }
-            snapshot = BackupSnapshot(info.first, info.second, categories, tasks, noteCategories, notes, settings, presets.map { it.second }, focus, backupNotes)
+            snapshot = BackupSnapshot(info.first, info.second, categories, tasks, noteCategories, notes, settings,
+                presets.map { it.second }, focus, backupNotes, checklistPresets)
         } finally { db.close() }
         // Rebuild using our own constraints: input files cannot weaken CHECK/FK constraints.
         val validated = File.createTempFile("jigeum-validate-", ".db", context.cacheDir)
@@ -209,6 +216,7 @@ object BackupImporter {
                 }
                 val f = snapshot.focus; val s = snapshot.settings
                 val edit = prefs.edit().putString("tasks", TaskCodec.encode(snapshot.tasks)).putString("categories", encodeTaskCategories(snapshot.taskCategories))
+                    .putString("checklistPresets", encodeChecklistPresets(snapshot.checklistPresets))
                     .putString("presets", JSONArray(snapshot.presets).toString()).putString("selected", f["selected_task_id"] as? String ?: "")
                     .putString("category", f["selected_category_id"] as String).putString("status", f["status"] as String)
                     .putString("title", f["title"] as String).putString("timerTaskId", f["timer_task_id"] as? String ?: "")

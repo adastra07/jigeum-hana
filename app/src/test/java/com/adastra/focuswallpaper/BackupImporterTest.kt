@@ -93,6 +93,7 @@ class BackupImporterTest {
         Store(context).saveTasks(listOf(task))
         val file = backup()
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("DROP TABLE checklist_presets")
             val original = context.assets.open("backup-schema-v1.sql").bufferedReader().use { it.readText() }.split(';').map { it.trim() }
             val columns = mapOf(
                 "task_categories" to "id,name,position",
@@ -109,6 +110,41 @@ class BackupImporterTest {
         val snapshot = BackupImporter.read(context, file)
         assertEquals(listOf(task), snapshot.tasks)
         assertEquals("", snapshot.taskCategories.single().template)
+        assertEquals(listOf(ChecklistPreset.DEFAULT), snapshot.checklistPresets)
+        SQLiteDatabase.deleteDatabase(file)
+    }
+
+    @Test fun checklistPresetsRoundTripWithIndependentListsTitlesAndLastSelections() {
+        val store = Store(context)
+        val home = TaskCategory(id = "home", name = "집")
+        store.saveCategories(store.categories() + home)
+        store.category = home.id
+        assertTrue(store.renameChecklistPreset(DEFAULT_CHECKLIST_PRESET, "일상"))
+        assertTrue(store.addChecklistPreset("업무"))
+        val work = store.activeChecklistPreset()
+        assertEquals(listOf(work.defaultCategoryId), store.checklistCategories().map { it.id })
+        val inbox = TaskCategory(id = "inbox", name = "접수", presetId = work.id)
+        val other = TaskCategory(id = "active", name = "진행 중", presetId = work.id)
+        store.saveCategories(store.categories() + inbox + other)
+        store.category = inbox.id
+        val tasks = listOf(Task(id = "home-task", text = "집안일", categoryId = home.id),
+            Task(id = "work-task", text = "업무", categoryId = other.id, isPinned = true))
+        store.saveTasks(tasks)
+        val expected = store.checklistPresets()
+        val file = backup()
+        val snapshot = BackupImporter.read(context, file)
+        assertEquals(expected, snapshot.checklistPresets)
+        store.category = home.id
+        store.renameChecklistPreset(DEFAULT_CHECKLIST_PRESET, "다른 이름")
+        BackupImporter.restore(context, snapshot)
+        assertEquals(expected, store.checklistPresets())
+        assertEquals(inbox.id, store.category)
+        assertEquals(tasks, store.tasks())
+        store.removeCategory(other.id)
+        assertEquals(work.defaultCategoryId, store.tasks().single { it.id == "work-task" }.categoryId)
+        assertEquals(home.id, store.tasks().single { it.id == "home-task" }.categoryId)
+        assertTrue(store.selectChecklistPreset(DEFAULT_CHECKLIST_PRESET))
+        assertEquals(home.id, store.category)
         SQLiteDatabase.deleteDatabase(file)
     }
     @Test fun versionOneRestoreKeepsLiveMemoFoldersAndTrash() {

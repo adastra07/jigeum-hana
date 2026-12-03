@@ -35,8 +35,10 @@ class ChecklistAndHeaderTest {
     private fun tag(view: View,name: String)=find(view){it.tag==name}!!
     private fun measure(view: View) {repeat(3){view.measure(View.MeasureSpec.makeMeasureSpec(360,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(740,View.MeasureSpec.EXACTLY));view.layout(0,0,360,740);shadowOf(Looper.getMainLooper()).idle()}}
     private fun labels(root: View): List<String> {
-        val card=tag(root,"tasks:main-card") as ViewGroup
-        return (0 until card.childCount).map { ((card.getChildAt(it) as ViewGroup).getChildAt(1) as TextView).text.toString() }
+        return listOf("tasks:pinned-card", "tasks:main-card").flatMap { cardTag ->
+            val card = find(root) { it.tag == cardTag } as? ViewGroup ?: return@flatMap emptyList()
+            (0 until card.childCount).map { ((card.getChildAt(it) as ViewGroup).getChildAt(1) as TextView).text.toString() }
+        }
     }
     private fun preview(view: View,name: String) {
         val bitmap=android.graphics.Bitmap.createBitmap(360,740,android.graphics.Bitmap.Config.ARGB_8888);view.draw(android.graphics.Canvas(bitmap))
@@ -59,24 +61,29 @@ class ChecklistAndHeaderTest {
         val pin = tag(root, "tasks:pin:multi")
         val taskRow = pin.parent as ViewGroup
         assertEquals("×", (taskRow.getChildAt(taskRow.indexOfChild(pin) + 1) as TextView).text.toString())
+        assertNull(find(root) { it.tag == "tasks:pinned-card" })
         pin.performClick()
+        measure(root)
         assertTrue(store.tasks().first { it.id == "multi" }.isPinned)
         assertEquals(listOf(title.text.toString(), "다른 할 일"), labels(root))
+        val pinnedCard = tag(root, "tasks:pinned-card")
+        assertEquals(android.graphics.Color.WHITE, (pinnedCard.background as GradientDrawable).color!!.defaultColor)
+        assertTrue(pinnedCard.bottom < tag(root, "tasks:main-card").top)
         tag(root, "tasks:pin:multi").performClick()
         assertFalse(store.tasks().first { it.id == "multi" }.isPinned)
+        assertNull(find(root) { it.tag == "tasks:pinned-card" })
         controller.pause().stop().destroy()
     }
 
-    @Test fun headerSwitchesListsAndListEditorSuppliesNewTaskTemplate() {
+    @Test fun listStripAndEditorSupplyNewTaskTemplate() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
         val store = Store(activity)
         store.saveCategories(store.categories() + TaskCategory("work", "공부"))
         val root = activity.window.decorView
-        tag(root, "tasks:list-picker").performClick()
-        val picker = ShadowAlertDialog.getLatestAlertDialog()
-        picker.listView.performItemClick(null, 1, 1)
-        shadowOf(Looper.getMainLooper()).idle()
+        tag(root, "nav:calendar").performClick()
+        tag(root, "nav:tasks").performClick()
+        tag(root, "tasks:category:work").performClick()
         assertEquals("work", store.category)
         assertTrue(tag(root, "tasks:category:work").isSelected)
         tag(root, "tasks:category:work").performLongClick()
@@ -93,6 +100,51 @@ class ChecklistAndHeaderTest {
         assertEquals("복습\n정리", field.text.toString())
         draft.dismiss()
         assertTrue(store.tasks().isEmpty())
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun presetButtonAddsAndRenamesOnLongPressAndCyclesIndependentChecklistsOnTap() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val store = Store(activity)
+        val root = activity.window.decorView
+        val work = TaskCategory("work", "업무")
+        val task = Task("todo", "기존 할 일", categoryId = work.id)
+        store.saveCategories(store.categories() + work)
+        store.saveTasks(listOf(task))
+        store.category = work.id
+        store.selected = task.id
+        tag(root, "nav:calendar").performClick()
+        tag(root, "nav:tasks").performClick()
+
+        fun editPreset(menuIndex: Int, text: String) {
+            tag(root, "tasks:preset-cycle").performLongClick()
+            ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, menuIndex, menuIndex.toLong())
+            shadowOf(Looper.getMainLooper()).idle()
+            val editor = ShadowAlertDialog.getLatestAlertDialog()
+            (tag(editor.window!!.decorView, "tasks:preset-title") as EditText).setText(text)
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        editPreset(1, "일상")
+        assertEquals("일상", (tag(root, "page:heading") as TextView).text.toString())
+        editPreset(0, "공부")
+        val study = store.activeChecklistPreset()
+        assertEquals("공부", (tag(root, "page:heading") as TextView).text.toString())
+        assertEquals(listOf(study.defaultCategoryId), store.checklistCategories().map { it.id })
+        assertNull(find(root) { it.tag == "tasks:title:todo" || it.tag == "tasks:category:work" })
+        assertFalse(ShadowAlertDialog.getLatestAlertDialog().isShowing)
+
+        tag(root, "tasks:preset-cycle").performClick()
+        assertEquals("일상", (tag(root, "page:heading") as TextView).text.toString())
+        assertEquals(work.id, store.category)
+        assertEquals(listOf(task.text), labels(root))
+        assertEquals(task.id, store.selected)
+        tag(root, "tasks:preset-cycle").performClick()
+        assertEquals(study.defaultCategoryId, store.category)
+        controller.recreate()
+        assertEquals(study.id, Store(controller.get()).activeChecklistPreset().id)
         controller.pause().stop().destroy()
     }
 

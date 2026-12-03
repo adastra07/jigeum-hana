@@ -32,7 +32,8 @@ data class BackupSnapshot(
     val calendarCategories: List<NoteCategory>, val entries: List<Note>,
     val settings: Map<String, Any>, val presets: List<Int>, val focus: Map<String, Any?>,
     /** Format 1 omits this collection. Format 2 can contain an empty collection. */
-    val notes: BackupNotes? = null
+    val notes: BackupNotes? = null,
+    val checklistPresets: List<ChecklistPreset> = listOf(ChecklistPreset.DEFAULT)
 ) {
     companion object {
         fun capture(context: Context): BackupSnapshot {
@@ -91,7 +92,7 @@ data class BackupSnapshot(
                     "selected_category_id" to store.category.takeIf { id -> categories.any { it.id == id } }.orEmpty().ifEmpty { DEFAULT_CATEGORY },
                     "timer_task_id" to timer.taskId.takeIf { it in ids }, "title" to timer.title,
                     "mode" to timer.mode, "status" to status, "was_running" to (timer.status == "running"),
-                    "remaining_ms" to remaining, "elapsed_ms" to elapsed), notes)
+                    "remaining_ms" to remaining, "elapsed_ms" to elapsed), notes, store.checklistPresets(categories))
         }
     }
 }
@@ -117,6 +118,13 @@ object BackupDatabase {
         if (notes != null) {
             val calendarIds = snapshot.entries.map { it.id }.toSet()
             require(notes.memos.none { it.id in calendarIds }) { "Duplicate memo and calendar entry ID" }
+            val categories = snapshot.taskCategories.associateBy { it.id }
+            val presets = snapshot.checklistPresets.associateBy { it.id }
+            require(presets[DEFAULT_CHECKLIST_PRESET]?.defaultCategoryId == DEFAULT_CATEGORY)
+            require(snapshot.taskCategories.all { it.presetId in presets })
+            require(snapshot.checklistPresets.all { preset ->
+                categories[preset.defaultCategoryId]?.presetId == preset.id && categories[preset.lastCategoryId]?.presetId == preset.id
+            }) { "Checklist preset lists must belong to the preset" }
         }
         val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
         try {
@@ -138,7 +146,11 @@ object BackupDatabase {
                     "app_version" to snapshot.appVersion, "created_at_epoch_ms" to snapshot.createdAt))
                 snapshot.taskCategories.forEachIndexed { i, c ->
                     val fields = mapOf("id" to c.id, "name" to c.name, "position" to i)
-                    insert("task_categories", if (notes == null) fields else fields + ("template_text" to c.template))
+                    insert("task_categories", if (notes == null) fields else fields + mapOf("template_text" to c.template, "preset_id" to c.presetId))
+                }
+                if (notes != null) snapshot.checklistPresets.forEachIndexed { index, preset ->
+                    insert("checklist_presets", mapOf("id" to preset.id, "title" to preset.title, "position" to index,
+                        "default_category_id" to preset.defaultCategoryId, "last_category_id" to preset.lastCategoryId))
                 }
                 snapshot.tasks.forEachIndexed { i, t ->
                     val fields = mapOf("id" to t.id, "title" to t.text, "category_id" to t.categoryId,

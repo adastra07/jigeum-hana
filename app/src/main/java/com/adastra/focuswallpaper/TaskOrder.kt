@@ -37,7 +37,8 @@ object TaskOrder {
         if (ids.size != visible.size || ids.toSet().size != ids.size || ids.toSet() != visible.map { it.id }.toSet()) return tasks
         val byId = visible.associateBy { it.id }
         val byGroup = ids.map { byId.getValue(it) }.groupBy { group(it, completedLast) }
-        val positions = byGroup.filterKeys { it.byCompletion }.values.flatMap { ordered ->
+        val previous = visible(tasks, categoryId, completedLast).groupBy { group(it, completedLast) }
+        val positions = byGroup.filter { (group, ordered) -> group.byCompletion && ordered != previous[group] }.values.flatMap { ordered ->
             ordered.mapIndexed { index, task -> task.id to index.toLong() + 1 }
         }.toMap()
         val iterators = byGroup.mapValues { it.value.iterator() }
@@ -45,7 +46,7 @@ object TaskOrder {
         return tasks.map { task ->
             when {
                 task.categoryId != categoryId || task.deletedAt != 0L -> task
-                task.id in positions -> task.copy(completedAt = positions.getValue(task.id))
+                group(task, completedLast).byCompletion -> positions[task.id]?.let { task.copy(completedAt = it) } ?: task
                 else -> iterators.getValue(group(task, completedLast)).next()
             }
         }

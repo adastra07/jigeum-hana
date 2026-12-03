@@ -33,3 +33,11 @@ ALTER TABLE tasks ADD COLUMN routine_value INTEGER;
 ALTER TABLE tasks ADD COLUMN routine_starts_on TEXT;
 ALTER TABLE tasks ADD COLUMN routine_skip_short_months INTEGER NOT NULL DEFAULT 0 CHECK(routine_skip_short_months IN (0,1));
 ALTER TABLE tasks ADD COLUMN routine_reset_on TEXT;
+ALTER TABLE task_categories ADD COLUMN preset_id TEXT NOT NULL DEFAULT 'default';
+CREATE TABLE checklist_presets (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(trim(id))>0),
+ title TEXT NOT NULL CHECK(length(trim(title))>0),
+ position INTEGER NOT NULL UNIQUE CHECK(position>=0),
+ default_category_id TEXT NOT NULL REFERENCES task_categories(id),
+ last_category_id TEXT NOT NULL REFERENCES task_categories(id)
+);

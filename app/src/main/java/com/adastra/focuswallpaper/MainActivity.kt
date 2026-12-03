@@ -42,7 +42,7 @@ class MainActivity : Activity() {
     private lateinit var pageScroll: ScrollView
     private lateinit var pageAddButton: ImageButton
     private lateinit var heading: TextView
-    private lateinit var checklistListButton: TextView
+    private lateinit var checklistPresetButton: ImageButton
     private lateinit var timerPanel: LinearLayout
     private lateinit var focus: TextView
     private lateinit var clock: TextView
@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var pause: TextView
     private lateinit var navigation: LinearLayout
     private var taskCategoryOffset = 0
+    private var taskReorder: TaskDragReorder? = null
     private var calendarViewport = -1
     private var calendarResizePosted = false
     private var screen = "tasks"
@@ -97,8 +98,10 @@ class MainActivity : Activity() {
                     savedInstanceState?.getStringArrayList("notesSelectedMemoIds").orEmpty())
             }
         }
+        val checklistPreset = store.activeChecklistPreset()
         if (newSession) {
-            store.category = StartupSelection.resolve(store.checklistStartMode, DEFAULT_CATEGORY, store.categories().map { it.id }, store.category)
+            store.category = StartupSelection.resolve(store.checklistStartMode, checklistPreset.defaultCategoryId,
+                store.checklistCategories().map { it.id }, store.category)
             val calendarIds = listOf("") + noteRepository.categories()
                 .filterNot { store.hideCalendarUncategorized && it.id == NOTE_UNCATEGORIZED }.map { it.id }
             calendarUi.filter = StartupSelection.resolve(store.calendarStartMode, NOTE_UNCATEGORIZED, calendarIds, store.lastCalendarCategory)
@@ -106,22 +109,29 @@ class MainActivity : Activity() {
         trashKind = savedInstanceState?.getString("trashKind") ?: "tasks"
         screen = savedInstanceState?.getString("screen") ?: "tasks"
         otherSettingsExpanded = savedInstanceState?.getBoolean("otherSettingsExpanded") ?: false
-        if (store.categories().none { it.id == store.category }) store.category = DEFAULT_CATEGORY
+        if (store.checklistCategories().none { it.id == store.category }) store.category = checklistPreset.defaultCategoryId
         if (active() && store.timer.taskId.isEmpty()) {
             val id = store.tasks().firstOrNull { it.deletedAt == 0L && it.text == store.timer.title }?.id ?: store.selected
             store.timer = store.timer.copy(taskId = id)
         }
         val root = column().apply { setBackgroundColor(canvas) }
         setContentView(root)
-        heading = text("", 26f).apply { setTypeface(null, Typeface.BOLD); setPadding(dp(20), dp(12), dp(20), dp(8)) }
-        checklistListButton = flat("", soft, action = ::chooseChecklistList).apply {
-            tag = "tasks:list-picker"
-            isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(136); minimumHeight = dp(44)
+        heading = text("", 26f).apply {
+            tag = "page:heading"
+            setTypeface(null, Typeface.BOLD); setPadding(dp(20), dp(12), dp(20), dp(8))
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+        }
+        checklistPresetButton = ImageButton(this).apply {
+            tag = "tasks:preset-cycle"
+            setImageResource(R.drawable.ic_checklist_cycle); setColorFilter(accent)
+            setPadding(dp(10), dp(10), dp(10), dp(10)); background = ripple(soft)
+            tooltipText = "프리셋 전환 · 길게 눌러 편집"
+            setOnClickListener { cycleChecklistPreset() }
+            setOnLongClickListener { manageChecklistPreset(); true }
         }
         row(root).apply {
             addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(checklistListButton, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(20) })
+            addView(checklistPresetButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(20) })
         }
         timerPanel = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -227,6 +237,8 @@ class MainActivity : Activity() {
     }
     private fun renderPage() {
         refreshRoutineChecks()
+        taskReorder?.dispose()
+        taskReorder = null
         page.removeAllViews()
         heading.textSize = 26f
         heading.setPadding(dp(20), dp(12), dp(20), dp(16))
@@ -237,9 +249,9 @@ class MainActivity : Activity() {
             "notes" -> "노트"
             "trash" -> "휴지통"
             "settings" -> "설정"
-            else -> "체크리스트"
+            else -> store.activeChecklistPreset().title
         }
-        checklistListButton.visibility = if (screen == "tasks") View.VISIBLE else View.GONE
+        checklistPresetButton.visibility = if (screen == "tasks") View.VISIBLE else View.GONE
         when (screen) {
             "calendar" -> calendarUi.render(page, pageScroll.height - page.paddingTop - page.paddingBottom)
             "notes" -> notesUi.render(page)
@@ -301,40 +313,91 @@ class MainActivity : Activity() {
         }
     }
     private fun renderTasks() {
-        val categories = store.categories()
-        val currentName = categories.firstOrNull { it.id == store.category }?.name.orEmpty()
-        checklistListButton.text = getString(R.string.checklist_list_picker, currentName)
-        checklistListButton.contentDescription = "목록 전환, 현재 $currentName"
+        val categories = store.checklistCategories()
+        checklistPresetButton.contentDescription = "체크리스트 프리셋 전환, 현재 ${heading.text}"
         page.addView(CategoryStrip(this, "tasks", categories.map { it.id to it.name }, store.category,
             taskCategoryOffset, { taskCategoryOffset = it },
             ::switchChecklistList,
             { id -> categories.firstOrNull { it.id == id }?.let { categoryMenu(it) } },
             { editCategory(null) }))
         gap(page, 8)
-        val card = card(page).apply { tag = "tasks:main-card" }
         val completedLast = store.completedTasksLast
         val tasks = TaskOrder.visible(store.tasks(), store.category, completedLast)
-        if (tasks.isEmpty()) card.addView(text("할 일을 추가해 주세요", 14f, muted).apply { setPadding(dp(10), dp(14), dp(10), dp(14)) })
+        val (pinned, other) = tasks.partition { it.isPinned }
+        val groups = buildList {
+            if (pinned.isNotEmpty()) {
+                add(card(page).apply { tag = "tasks:pinned-card" } to pinned)
+            }
+            if (other.isNotEmpty() || tasks.isEmpty()) {
+                if (pinned.isNotEmpty()) gap(page, 8)
+                val regularCard = card(page).apply { tag = "tasks:main-card" }
+                if (tasks.isEmpty()) regularCard.addView(text("할 일을 추가해 주세요", 14f, muted).apply {
+                    setPadding(dp(10), dp(14), dp(10), dp(14))
+                })
+                add(regularCard to other)
+            }
+        }
         val categoryId = store.category
-        val reorder = TaskDragReorder(card, pageScroll) { ids ->
+        val reorder = TaskDragReorder(groups.map { it.first }, pageScroll) { ids ->
             store.saveTasks(TaskOrder.reorder(store.tasks(), categoryId, ids, completedLast))
         }
-        tasks.forEach { task -> taskRow(card, task, reorder, TaskOrder.group(task, completedLast)) }
+        taskReorder = reorder
+        groups.forEach { (card, entries) ->
+            entries.forEach { task -> taskRow(card, task, reorder, TaskOrder.group(task, completedLast)) }
+        }
         gap(page, 12)
         page.addView(flat("+ 할 일 추가", soft, accent) { editTask(null) }, LinearLayout.LayoutParams(-1, dp(46)))
     }
     private fun switchChecklistList(id: String) {
-        if (store.categories().none { it.id == id }) return
+        if (store.checklistCategories().none { it.id == id }) return
         store.category = id
         renderPage()
     }
-    private fun chooseChecklistList() {
-        val lists = store.categories()
-        AlertDialog.Builder(this).setTitle("목록 전환").setSingleChoiceItems(lists.map { it.name }.toTypedArray(),
-            lists.indexOfFirst { it.id == store.category }) { dialog, index ->
-            switchChecklistList(lists[index].id)
-            dialog.dismiss()
-        }.setNegativeButton("닫기", null).show()
+
+    private fun cycleChecklistPreset() {
+        val presets = store.checklistPresets()
+        if (presets.size < 2) { toast("길게 눌러 프리셋을 추가할 수 있습니다"); return }
+        val current = presets.indexOfFirst { it.id == store.activeChecklistPreset().id }
+        if (store.selectChecklistPreset(presets[(current + 1) % presets.size].id)) openChecklistPreset()
+    }
+
+    private fun openChecklistPreset() {
+        taskCategoryOffset = 0
+        renderPage()
+        pageScroll.scrollTo(0, 0)
+    }
+
+    private fun manageChecklistPreset() {
+        val current = store.activeChecklistPreset()
+        AlertDialog.Builder(this).setTitle(current.title)
+            .setItems(arrayOf("프리셋 추가", "프리셋 제목 편집")) { _, index ->
+                editChecklistPreset(if (index == 0) null else current)
+            }.setNegativeButton("닫기", null).show()
+    }
+
+    private fun editChecklistPreset(original: ChecklistPreset?) {
+        val body = column().apply { setPadding(dp(20), dp(4), dp(20), dp(8)) }
+        val input = EditText(this).apply {
+            tag = "tasks:preset-title"; hint = "프리셋 제목"; isSingleLine = true
+            filters = arrayOf(InputFilter.LengthFilter(24)); setText(original?.title.orEmpty())
+        }
+        body.addView(input)
+        val dialog = AlertDialog.Builder(this).setTitle(if (original == null) "프리셋 추가" else "프리셋 제목 편집")
+            .setView(body).setNegativeButton("취소", null).setPositiveButton("저장", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val title = input.text.toString().trim()
+                if (title.isEmpty()) { input.error = "제목을 입력해 주세요"; return@setOnClickListener }
+                if (store.checklistPresets().any { it.title == title && it.id != original?.id }) {
+                    input.error = "이미 있는 제목입니다"; return@setOnClickListener
+                }
+                val saved = if (original == null) store.addChecklistPreset(title) else store.renameChecklistPreset(original.id, title)
+                if (!saved) { toast("프리셋을 저장하지 못했습니다"); return@setOnClickListener }
+                dialog.dismiss()
+                if (original == null) openChecklistPreset() else renderPage()
+            }
+        }
+        dialog.show()
     }
     private fun taskRow(parent: LinearLayout, task: Task, reorder: TaskDragReorder, group: TaskOrder.Group) {
         val line = row(parent).apply { minimumHeight = dp(48); background = ripple(if (task.id == store.selected) soft else Color.TRANSPARENT) }
@@ -411,8 +474,14 @@ class MainActivity : Activity() {
         if (trashKind == "notes") { notesUi.renderTrash(page); return }
 
         val tasks = store.tasks().filter { it.deletedAt > 0 }.sortedByDescending { it.deletedAt }
+        val categories = store.categories()
+        val presets = store.checklistPresets(categories)
+        val presetNames = if (presets.size > 1) presets.associate { it.id to it.title } else emptyMap()
+        val listsById = categories.associateBy { it.id }
         TrashUi(this).render(page, tasks.map { task ->
-            TrashEntry(task.text, store.categories().firstOrNull { it.id == task.categoryId }?.name ?: "할 일",
+            val list = listsById[task.categoryId]
+            val location = listOfNotNull(list?.presetId?.let(presetNames::get), list?.name ?: "할 일").joinToString(" · ")
+            TrashEntry(task.text, location,
                 restore = {
                     val today = LocalDate.now()
                     val tasksNow = store.tasks().map { if (it.id == task.id) it.restore().resetRoutineIfDue(today) else it }
@@ -481,7 +550,7 @@ class MainActivity : Activity() {
     }
     private fun editTask(original: Task?) {
         val defaults = FocusDefaults.resolve(store.defaultFocusMode, store.lastMinutes, store.lastStopwatch)
-        val template = store.categories().firstOrNull { it.id == store.category }?.template.orEmpty()
+        val template = store.checklistCategories().firstOrNull { it.id == store.category }?.template.orEmpty()
         val draft = original?.copy() ?: Task(text = template, minutes = defaults.minutes, categoryId = store.category, stopwatch = defaults.stopwatch)
         val body = column().apply { setPadding(dp(20), dp(4), dp(20), dp(6)) }
         val routineEditor = TaskRoutineEditor(this, draft.routine)
@@ -517,8 +586,8 @@ class MainActivity : Activity() {
         body.addView(savedStopwatch)
         gap(body, 12)
         body.addView(text("분류", 13f, muted))
-        val categories = store.categories()
-        var categoryId = categories.firstOrNull { it.id == draft.categoryId }?.id ?: DEFAULT_CATEGORY
+        val categories = store.checklistCategories()
+        var categoryId = categories.firstOrNull { it.id == draft.categoryId }?.id ?: store.activeChecklistPreset().defaultCategoryId
         val categoryStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val categoryScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; addView(categoryStrip); contentDescription = "할 일 분류"
@@ -605,6 +674,7 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun editCategory(original: TaskCategory?) {
+        val presetId = store.activeChecklistPreset().id
         val body = column().apply { setPadding(dp(20), dp(4), dp(20), dp(8)) }
         val input = EditText(this).apply {
             tag = "tasks:list-name"; hint = "목록 이름"; isSingleLine = true
@@ -624,9 +694,10 @@ class MainActivity : Activity() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val name = input.text.toString().trim()
                 if (name.isEmpty()) { input.error = "이름을 입력해 주세요"; return@setOnClickListener }
-                if (store.categories().any { it.name == name && it.id != original?.id }) { input.error = "이미 있는 이름입니다"; return@setOnClickListener }
+                if (store.checklistCategories().any { it.name == name && it.id != original?.id }) { input.error = "이미 있는 이름입니다"; return@setOnClickListener }
                 val templateText = template.text.toString().trim()
-                val updated = original?.copy(name = name, template = templateText) ?: TaskCategory(name = name, template = templateText)
+                val updated = original?.copy(name = name, template = templateText)
+                    ?: TaskCategory(name = name, template = templateText, presetId = presetId)
                 store.saveCategories(if (original == null) store.categories() + updated else store.categories().map { if (it.id == original.id) updated else it })
                 store.category = updated.id; dialog.dismiss(); renderPage()
             }
@@ -634,6 +705,7 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun categoryMenu(category: TaskCategory) {
+        val defaultId = store.activeChecklistPreset().defaultCategoryId
         val body = column().apply { setPadding(dp(16), dp(4), dp(16), dp(4)) }
         body.addView(text("목록 순서", 13f, muted))
         categoryOrderControls(body, category.id)
@@ -643,7 +715,7 @@ class MainActivity : Activity() {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL; minimumHeight = dp(38)
         }
         body.addView(rename, LinearLayout.LayoutParams(-1, -2))
-        val delete = if (category.id != DEFAULT_CATEGORY) flat("분류 삭제", color = muted) {}.apply {
+        val delete = if (category.id != defaultId) flat("분류 삭제", color = muted) {}.apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL; minimumHeight = dp(38)
             body.addView(this, LinearLayout.LayoutParams(-1, -2))
         } else null
@@ -656,7 +728,7 @@ class MainActivity : Activity() {
         delete?.setOnClickListener {
             dialog.dismiss()
             AlertDialog.Builder(this).setTitle("분류를 삭제할까요?")
-                .setMessage("할 일과 휴지통의 항목은 '${store.categories().first { it.id == DEFAULT_CATEGORY }.name}' 분류로 이동합니다.")
+                .setMessage("할 일과 휴지통의 항목은 '${store.checklistCategories().first { it.id == defaultId }.name}' 분류로 이동합니다.")
                 .setNegativeButton("취소", null).setPositiveButton("분류 삭제") { _, _ ->
                     store.removeCategory(category.id); renderPage()
                 }.show()
@@ -806,10 +878,15 @@ class MainActivity : Activity() {
         }
     }
     private fun categoryOrderControls(parent: LinearLayout, categoryId: String) {
-        parent.addView(CategoryOrderControls(this, categoryId, "목록", { store.categories().map { it.id to it.name } }) { direction ->
-            val categories = store.categories()
+        parent.addView(CategoryOrderControls(this, categoryId, "목록", { store.checklistCategories().map { it.id to it.name } }) { direction ->
+            val categories = store.checklistCategories()
             val updated = CategoryOrder.move(categories, categoryId, direction)
-            if (updated != categories) { store.saveCategories(updated); renderPage() }
+            if (updated != categories) {
+                val presetId = categories.first().presetId
+                val ordered = updated.iterator()
+                store.saveCategories(store.categories().map { if (it.presetId == presetId) ordered.next() else it })
+                renderPage()
+            }
         })
     }
     private fun defaultFocusSettings() {
