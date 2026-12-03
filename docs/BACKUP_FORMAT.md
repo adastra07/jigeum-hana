@@ -16,12 +16,12 @@
 |---|---|
 | `backup_info` | `id=1` 한 행. `format`, `schema_version`, `app_version`, `created_at_epoch_ms` |
 | `task_categories` | 목록 `id`, `name`, `position`. 기본 목록 ID는 `default`. 목록 순서대로 position=0부터 |
-| `tasks` | `id`, `title`, `category_id`, `position`, `completed`, `focus_mode`, `focus_minutes`, `stopwatch_elapsed_ms`, `deleted_at_epoch_ms` |
+| `tasks` | `id`, `title`, `category_id`, `position`, `completed`, `focus_mode`, `focus_minutes`, `stopwatch_elapsed_ms`, `deleted_at_epoch_ms`, `completed_at_epoch_ms` |
 | `calendar_categories` | `id`, `name`, `color_argb`, `position`. 미분류 ID는 `uncategorized`. 분류 순서 보존 |
 | `calendar_entries` | `id`, `title`, `body`, `category_id`, `start_date`, `end_date`, `start_minute`, `end_minute`, `deleted_at_epoch_ms`, `created_at_epoch_ms`, `updated_at_epoch_ms`, `body_format` |
 | `note_folders` (형식 2) | 폴더 `id`, `name`, `parent_id`, `deleted_at_epoch_ms`. 최상위 폴더는 `parent_id`가 NULL이다. |
 | `ordinary_notes` (형식 2) | `id`, `title`, `body`, `folder_id`, `deleted_at_epoch_ms`, `created_at_epoch_ms`, `updated_at_epoch_ms`, `body_format`, `is_favorite`. 폴더 밖의 메모는 `folder_id`가 NULL이다. |
-| `app_settings` | `id=1`. `default_focus_mode`, `font_step`, `last_minutes`, `last_stopwatch`, `wallpaper_enabled`, `wallpaper_color_argb`, `show_calendar_in_notes`·`notes_start_view` (형식 2) |
+| `app_settings` | `id=1`. `default_focus_mode`, `font_step`, `last_minutes`, `last_stopwatch`, `wallpaper_enabled`, `wallpaper_color_argb`, `calendar_hide_uncategorized`, `completed_tasks_last`, `checklist_start_mode`, `calendar_start_mode`, `last_calendar_category_id`, `show_calendar_in_notes`·`notes_start_view` (형식 2). 이전 파일의 선택적 열 기본값은 아래 가져오기 항목을 참고한다. |
 | `focus_presets` | `position` 0·1·2의 세 행과 각 `minutes`. 저장된 세 프리셋 순서 유지 |
 | `focus_state` | `id=1`. `selected_task_id`, `selected_category_id`, `timer_task_id`, `title`, `mode`, `status`, `was_running`, `remaining_ms`, `elapsed_ms` |
 
@@ -41,7 +41,7 @@
 - `note_folders.parent_id`는 상위 폴더의 ID를 가리킨다. 폴더 관계에 순환은 허용하지 않는다. 같은 상위 폴더 안에서는 휴지통에 보낸 폴더의 이름도 예약한다. 이름 비교에서는 ASCII 대소문자를 구분하지 않는다.
 - 폴더를 휴지통에 보내면 그 폴더의 `deleted_at_epoch_ms`에 시각을 기록한다. 함께 숨겨지는 하위 폴더·메모의 기존 삭제 시각과 소속도 파일에 보존한다.
 - `ordinary_notes.is_favorite`는 즐겨찾기 여부를 0 또는 1로 기록한다. 노트 탭에서 캘린더를 표시하는 설정은 `app_settings.show_calendar_in_notes`에 0 또는 1로 기록한다. `app_settings.notes_start_view`는 `recent`(최근 메모) 또는 `folders`(폴더)다. 형식 1에서 가져올 때 기본값은 각각 0과 `recent`다.
-- 실행 중인 타이머/스탑워치는 **백업 안에서만** `paused`로 기록하고 `was_running=1`로 원래 상태를 남긴다. 만료된 카운트다운은 finished다. 원본 실행은 중단하지 않는다. `remaining_ms`·`elapsed_ms`는 백업 순간의 값이며 복원 시 백업 이후 시간을 가산하거나 자동 시작하지 않는 것이 형식 1의 규칙이다. 기기 부팅 번호·elapsedRealtime·과거 종료 시각은 옮기지 않는다.
+- 실행 중인 타이머/스탑워치는 **백업 안에서만** `paused`로 기록하고 `was_running=1`로 원래 상태를 남긴다. 만료된 카운트다운은 `finished`다. 원본 실행은 계속된다. 형식 1과 2에서 `remaining_ms`·`elapsed_ms`는 백업 순간의 값이다. `paused`로 기록한 측정은 복원 후 사용자가 재개할 때까지 백업 시점의 시간을 유지한다. 기기 부팅 번호·elapsedRealtime·과거 종료 시각은 옮기지 않는다.
 - UI 선택 ID가 더 이상 존재하지 않으면 task 참조는 NULL, 선택 목록은 기본 목록으로 기록한다.
 
 ## 생성 및 검증
@@ -50,11 +50,13 @@
 
 할 일·캘린더·각 분류와 순서, 노트 폴더·메모, 휴지통, 앱 설정, 시간 프리셋, 항목별 경과 시간과 현재 집중 상태를 포함한다. OS 알림/정확한 알람 허용 상태, 실제 시스템 배경 이미지, 배경 적용을 추적하는 기기 내부 상태는 백업 설정에 포함하지 않는다.
 
+노트의 열린 폴더, 다중 선택, 최근 메모 검색어는 화면 상태다. 백업으로 옮기는 노트 설정은 `show_calendar_in_notes`와 `notes_start_view`다.
+
 반복 일정·일정 알림·D-DAY·캘린더의 상단 고정과 즐겨찾기·보관함·비밀번호 잠금·체크리스트 마감일은 백업 범위에서 제외한다. 메모 이미지는 후속 작업이다. 베이스노트 원본 DB와 개인 데이터는 소스·테스트·APK에 포함하지 않는다.
 
 ## 가져오기
 
-v1.26에서 내보내기를, v1.27에서 가져오기를 도입했다. 현재 앱은 형식 1과 2의 파일을 검사하고 사용자 확인 후 데이터를 교체한다. 형식 1을 가져올 때는 기기에 있는 일반 메모와 폴더, 메모 휴지통을 유지한다. 형식 2를 가져올 때는 이 데이터도 파일 내용으로 교체한다. 파일 선택이나 교체를 취소하면 기존 데이터를 유지한다. v1.31 이하 앱에서 가져오려면 형식 1 파일이 필요하다. BaseNote DB를 옮기려면 먼저 이 명세에 맞춰 변환해야 한다.
+v1.26에서 내보내기를, v1.27에서 가져오기를 도입했다. v1.32부터 형식 2도 지원한다. 파일 검사와 사용자 확인 후 데이터를 교체한다. 형식 1을 가져올 때는 기기에 있는 일반 메모·폴더와 노트 휴지통을 유지한다. 형식 2를 가져올 때는 이 데이터도 파일 내용으로 교체한다. 파일 선택이나 교체를 취소하면 기존 데이터를 유지한다. v1.27~v1.31 앱의 가져오기에는 형식 1 파일이 필요하다. BaseNote DB를 옮기려면 먼저 이 명세에 맞춰 변환해야 한다.
 
 ### v1.30 선택적 표시 설정
 
