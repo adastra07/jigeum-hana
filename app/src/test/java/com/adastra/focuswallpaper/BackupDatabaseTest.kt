@@ -65,10 +65,10 @@ class BackupDatabaseTest {
         val file = target(); BackupDatabase.write(context, file, snapshot)
         val isolated = File(context.cacheDir, "standalone-copy.db"); file.copyTo(isolated, overwrite = true)
         read(isolated) { db ->
-            assertEquals(2, db.version)
+            assertEquals(3, db.version)
             assertEquals(BackupDatabase.APPLICATION_ID.toString(), scalar(db, "PRAGMA application_id"))
             assertEquals("jigeum-hana", scalar(db, "SELECT format FROM backup_info"))
-            assertEquals("2", scalar(db, "SELECT schema_version FROM backup_info"))
+            assertEquals("3", scalar(db, "SELECT schema_version FROM backup_info"))
             assertEquals("second,default", scalar(db, "SELECT group_concat(id,',') FROM (SELECT id FROM task_categories ORDER BY position)"))
             assertEquals("trash,watch,timer", scalar(db, "SELECT group_concat(id,',') FROM (SELECT id FROM tasks ORDER BY position)"))
             assertEquals("123", scalar(db, "SELECT deleted_at_epoch_ms FROM tasks WHERE id='trash'"))
@@ -96,7 +96,7 @@ class BackupDatabaseTest {
         assertEquals(scheduled, repo.get(scheduled.id))
         assertEquals(memo, repo.get(memo.id))
         assertFalse(File(file.path + "-wal").exists()); assertFalse(File(file.path + "-shm").exists())
-        val report = File("build/reports/backup/example-v2.db"); report.parentFile!!.mkdirs(); isolated.copyTo(report, overwrite = true)
+        val report = File("build/reports/backup/example-v3.db"); report.parentFile!!.mkdirs(); isolated.copyTo(report, overwrite = true)
         SQLiteDatabase.deleteDatabase(file); SQLiteDatabase.deleteDatabase(isolated); repo.close()
     }
     @Test fun runningStopwatchIsFrozenOnceInFileWhileLiveTimerContinues() {

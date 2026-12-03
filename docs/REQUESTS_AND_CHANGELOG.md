@@ -1,6 +1,6 @@
 # 지금 하나 — 요청 사항 및 업데이트 내역
 
-기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.36 (versionCode 38)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
+기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.37 (versionCode 39)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
 
 ## 개발 상태 — 2026-12-03 확인
 
@@ -12,6 +12,8 @@
 | 폴더와 메모 이동 | v1.33 · `notes-bulk-organize` · `cd64fab` | [초안 PR #8](https://github.com/adastra07/jigeum-hana/pull/8) · [CI #59](https://github.com/adastra07/jigeum-hana/actions/runs/46584691037) |
 | 최근 메모 검색 | v1.34 · `notes-recent-search` · `a8f374c` | [초안 PR #9](https://github.com/adastra07/jigeum-hana/pull/9) · [CI #60](https://github.com/adastra07/jigeum-hana/actions/runs/46588791320) |
 | 개발 문서와 인수인계 | `docs/development-handoff` · `7564bb6` | [초안 PR #10](https://github.com/adastra07/jigeum-hana/pull/10) |
+| 체크리스트 루틴과 프리셋 | v1.36 · `checklist-routines` · `62186bf` | [초안 PR #11](https://github.com/adastra07/jigeum-hana/pull/11) |
+| 목록 이동과 프리셋 휴지통 | v1.37 · `checklist-preset-management` · 기준 `62186bf` | [초안 PR #12](https://github.com/adastra07/jigeum-hana/pull/12) |
 
 ## 1. 프로젝트 목표와 작업 원칙
 
@@ -170,6 +172,7 @@
 | 1.34 | 최근 메모 제목·본문 검색 | `notes-recent-search` |
 | 1.35 | 체크박스 첫 줄 배치, 제목의 목록 전환, 목록별 템플릿, 루틴화, 항목 고정 | `checklist-routines` |
 | 1.36 | 독립 체크리스트 프리셋, 순환 전환과 제목 편집, 별도 고정 카드 | `checklist-routines` |
+| 1.37 | 프리셋 사이 목록 이동, 프리셋 휴지통과 묶음 복원 | `checklist-preset-management` |
 
 APK 직접 다운로드 링크 요청에 따라 v1.12와 v1.13은 GitHub Release로 공개 배포했다. v1.14부터는 후속 전달 요청에 맞춰 APK 파일로 제공했으며 해당 버전의 Release는 만들지 않았다. 문서 작성도 새 APK 기능 버전으로 계산하지 않는다.
 
@@ -448,3 +451,11 @@ APK 1,963,251 bytes. v1.30과 서명 인증서 일치. SHA-256: `0e24cfa30f2f231
 - 반영 — 고정 항목이 있으면 위쪽에 별도의 흰 카드를 표시한다. 완료한 고정 항목은 카드 아래에 놓이고, 같은 그룹 안에서 끌어 정렬할 수 있다.
 - 검증 — JDK 17과 Android SDK 35로 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 실행했다. 자동 테스트 124개가 통과했고 lint 오류는 0개다. 독립 프리셋 추가·제목 변경·순환과 마지막 목록 복원, 고정 카드 표시, 이전 백업과 새 프리셋의 왕복 복원을 검증했다. [PR #11](https://github.com/adastra07/jigeum-hana/pull/11)
 - 남은 확인 — 실기기에서 순환 버튼의 짧은 누르기·길게 누르기, 고정 카드 사이 드래그와 업데이트 설치를 확인한다.
+
+## v1.37 체크리스트 목록 이동과 프리셋 휴지통
+
+- 요청과 결정 — 기본 목록도 다른 프리셋으로 옮기고 출발 프리셋에는 빈 기본 목록을 새로 만든다. 처음 만든 프리셋도 다른 프리셋이 있으면 삭제할 수 있다. 할 일 휴지통을 비울 때는 개별 할 일과 프리셋을 함께 지우고 확인창에 그 범위를 표시한다.
+- 반영 — 목록 이름을 길게 눌러 이동할 프리셋을 고른다. 템플릿·할 일·항목 순서·시간 기록을 보존하며 도착 위치의 이름이 겹치면 번호를 붙인다. 화면은 출발 프리셋에 머무른다.
+- 반영 — 순환 버튼을 길게 눌러 현재 프리셋을 삭제한다. 할 일 휴지통 상단의 별도 흰 카드에서 프리셋 전체를 복원하거나 영구 삭제한다. 복원 후에도 따로 삭제했던 할 일은 휴지통에 남는다. 새 내보내기는 백업 형식 3을 사용하며 형식 1~3을 가져올 수 있다. [백업 명세](BACKUP_FORMAT.md#v137-프리셋-휴지통과-목록-이동)
+- 검증 — JDK 17과 Android SDK 35에서 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 실행했다. 테스트 127개가 통과했고 lint 오류는 0개다. 기본 목록 이동과 이름 충돌, 흰 카드의 배치, 묶음 복원과 비우기, 형식 2 가져오기, 첫 프리셋의 영구 삭제 전후 형식 3 왕복을 확인했다. [PR #12](https://github.com/adastra07/jigeum-hana/pull/12) · [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Achecklist-preset-management)
+- 남은 확인 — 실기기에서 v1.36 위에 업데이트 설치하고, 목록 이동과 프리셋 카드 배치를 확인한다.

@@ -25,8 +25,9 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [28])
 class BackupImporterTest {
     private val context get() = RuntimeEnvironment.getApplication()
-    private fun backup(snapshot: BackupSnapshot = BackupSnapshot.capture(context)): File =
-        File.createTempFile("import-test-", ".db", context.cacheDir).also { BackupDatabase.write(context, it, snapshot) }
+    private fun backup(snapshot: BackupSnapshot = BackupSnapshot.capture(context),
+                       schemaVersion: Int = if (snapshot.notes == null) BackupDatabase.LEGACY_SCHEMA_VERSION else BackupDatabase.SCHEMA_VERSION): File =
+        File.createTempFile("import-test-", ".db", context.cacheDir).also { BackupDatabase.write(context, it, snapshot, schemaVersion) }
     private fun find(view: View, description: String): View? {
         if (view.contentDescription == description || view.tag == description) return view
         if (view is ViewGroup) for(i in 0 until view.childCount) find(view.getChildAt(i), description)?.let { return it }
@@ -91,7 +92,7 @@ class BackupImporterTest {
     @Test fun earlierVersionTwoBackupWithoutChecklistColumnsUsesDefaults() {
         val task = Task(id = "old", text = "기존 할 일", done = true, completedAt = 10)
         Store(context).saveTasks(listOf(task))
-        val file = backup()
+        val file = backup(schemaVersion = BackupDatabase.NOTES_SCHEMA_VERSION)
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.execSQL("DROP TABLE checklist_presets")
             val original = context.assets.open("backup-schema-v1.sql").bufferedReader().use { it.readText() }.split(';').map { it.trim() }
@@ -131,7 +132,7 @@ class BackupImporterTest {
             Task(id = "work-task", text = "업무", categoryId = other.id, isPinned = true))
         store.saveTasks(tasks)
         val expected = store.checklistPresets()
-        val file = backup()
+        val file = backup(schemaVersion = BackupDatabase.NOTES_SCHEMA_VERSION)
         val snapshot = BackupImporter.read(context, file)
         assertEquals(expected, snapshot.checklistPresets)
         store.category = home.id
@@ -147,6 +148,48 @@ class BackupImporterTest {
         assertEquals(home.id, store.category)
         SQLiteDatabase.deleteDatabase(file)
     }
+
+    @Test fun presetTrashRoundTripsAndTheFirstPresetCanBePermanentlyDeleted() {
+        val store = Store(context)
+        val original = store.activeChecklistPreset()
+        val extra = TaskCategory("original-list", "정리 중", "템플릿")
+        store.saveCategories(store.categories() + extra)
+        store.category = extra.id
+        assertTrue(store.addChecklistPreset("업무"))
+        val remaining = store.activeChecklistPreset()
+        val work = Task("work", "유지", categoryId = remaining.defaultCategoryId)
+        val tasks = listOf(Task("archived", "보관", categoryId = extra.id, stopwatchMs = 55),
+            Task("previously-trashed", "삭제", deletedAt = 10), work)
+        store.saveTasks(tasks)
+        assertTrue(store.trashChecklistPreset(original.id, 25))
+        val trashFile = backup()
+        val snapshot = BackupImporter.read(context, trashFile)
+        assertEquals(listOf(original.copy(lastCategoryId = extra.id, deletedAt = 25), remaining), snapshot.checklistPresets)
+        assertEquals(tasks, snapshot.tasks)
+        assertTrue(store.emptyTaskTrash())
+        BackupImporter.restore(context, snapshot)
+        assertEquals(listOf(remaining), store.checklistPresets())
+        assertEquals(remaining.defaultCategoryId, store.category)
+        assertTrue(store.restoreChecklistPreset(original.id))
+        assertTrue(store.selectChecklistPreset(original.id))
+        assertEquals(extra.id, store.category)
+        assertEquals(extra, store.checklistCategories().last())
+        assertEquals(tasks, store.tasks())
+        assertFalse(store.permanentlyDeleteChecklistPreset(original.id))
+        assertTrue(store.trashChecklistPreset(original.id, 30))
+        assertTrue(store.permanentlyDeleteChecklistPreset(original.id))
+        val purgedFile = backup()
+        val purged = BackupImporter.read(context, purgedFile)
+        assertEquals(listOf(remaining), purged.checklistPresets)
+        assertEquals(listOf(remaining.defaultCategoryId), purged.taskCategories.map { it.id })
+        assertEquals(listOf(work), purged.tasks)
+        BackupImporter.restore(context, purged)
+        assertEquals(remaining, store.activeChecklistPreset())
+        assertEquals(purged.taskCategories, store.categories())
+        SQLiteDatabase.deleteDatabase(trashFile)
+        SQLiteDatabase.deleteDatabase(purgedFile)
+    }
+
     @Test fun versionOneRestoreKeepsLiveMemoFoldersAndTrash() {
         val storedTask = Task(id = "old-task", text = "이전 백업")
         val store = Store(context)
@@ -172,7 +215,7 @@ class BackupImporterTest {
         repo.close()
         SQLiteDatabase.deleteDatabase(file)
     }
-    @Test fun versionTwoRejectsCyclesAndOverlappingMemoIds() {
+    @Test fun backupRejectsCyclesAndOverlappingMemoIds() {
         val cycle = backup()
         SQLiteDatabase.openDatabase(cycle.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.execSQL("INSERT INTO note_folders VALUES ('first','첫째',NULL,0),('second','둘째','first',0)")

@@ -5,31 +5,31 @@
 ## 식별과 호환성
 
 - 기본 파일명: `jigeum-hana-backup-yyyyMMdd-HHmmss.db` (기기 현지 시각).
-- 현재 내보내기는 형식 2다. `PRAGMA application_id = 0x4a484e41`, `PRAGMA user_version = 2`.
+- 현재 내보내기는 형식 3이다. `PRAGMA application_id = 0x4a484e41`, `PRAGMA user_version = 3`.
 - `backup_info`에는 `format=jigeum-hana`, `user_version`과 같은 `schema_version`, 생성 앱 버전, 생성 시각을 기록한다.
 - 앞으로 구조가 바뀌면 형식 버전을 올리고 이전 버전의 빠진 값은 명시한 기본값으로 해석한다. 새 기능에 필요한 열·테이블은 그때 추가한다.
-- 새 형식 2 파일을 생성할 때 빈 기본 스키마에 형식 2 확장을 적용한다. [기본 스키마](../app/src/main/assets/backup-schema-v1.sql) · [형식 2 확장](../app/src/main/assets/backup-schema-v2-extension.sql)
+- 형식 3 파일을 생성할 때 빈 기본 스키마에 형식 2와 형식 3 확장을 순서대로 적용한다. [기본 스키마](../app/src/main/assets/backup-schema-v1.sql) · [형식 2 확장](../app/src/main/assets/backup-schema-v2-extension.sql) · [형식 3 확장](../app/src/main/assets/backup-schema-v3-extension.sql)
 
 ## 테이블
 
 | 테이블 | 저장 내용 및 규칙 |
 |---|---|
 | `backup_info` | `id=1` 한 행. `format`, `schema_version`, `app_version`, `created_at_epoch_ms` |
-| `task_categories` | 목록 `id`, `name`, `position`, `template_text`, `preset_id`(선택적 확장). 첫 프리셋의 기본 목록 ID는 `default`다. 목록 순서대로 position=0부터 |
-| `checklist_presets` (형식 2 선택적 확장) | 체크리스트 프리셋 `id`, `title`, `position`, `default_category_id`, `last_category_id`. |
+| `task_categories` | 목록 `id`, `name`, `position`, `template_text`, `preset_id`. 목록 순서대로 position=0부터. |
+| `checklist_presets` (형식 2 선택, 형식 3 필수) | 체크리스트 프리셋 `id`, `title`, `position`, `default_category_id`, `last_category_id`. 형식 3부터 `deleted_at_epoch_ms`를 기록한다. |
 | `tasks` | `id`, `title`, `category_id`, `position`, `completed`, `focus_mode`, `focus_minutes`, `stopwatch_elapsed_ms`, `deleted_at_epoch_ms`, `completed_at_epoch_ms`. 고정·루틴의 선택적 확장 열은 아래 v1.35 항목을 참고한다. |
 | `calendar_categories` | `id`, `name`, `color_argb`, `position`. 미분류 ID는 `uncategorized`. 분류 순서 보존 |
 | `calendar_entries` | `id`, `title`, `body`, `category_id`, `start_date`, `end_date`, `start_minute`, `end_minute`, `deleted_at_epoch_ms`, `created_at_epoch_ms`, `updated_at_epoch_ms`, `body_format` |
-| `note_folders` (형식 2) | 폴더 `id`, `name`, `parent_id`, `deleted_at_epoch_ms`. 최상위 폴더는 `parent_id`가 NULL이다. |
-| `ordinary_notes` (형식 2) | `id`, `title`, `body`, `folder_id`, `deleted_at_epoch_ms`, `created_at_epoch_ms`, `updated_at_epoch_ms`, `body_format`, `is_favorite`. 폴더 밖의 메모는 `folder_id`가 NULL이다. |
-| `app_settings` | `id=1`. `default_focus_mode`, `font_step`, `last_minutes`, `last_stopwatch`, `wallpaper_enabled`, `wallpaper_color_argb`, `calendar_hide_uncategorized`, `completed_tasks_last`, `checklist_start_mode`, `calendar_start_mode`, `last_calendar_category_id`, `show_calendar_in_notes`·`notes_start_view` (형식 2). 이전 파일의 선택적 열 기본값은 아래 가져오기 항목을 참고한다. |
+| `note_folders` (형식 2 이상) | 폴더 `id`, `name`, `parent_id`, `deleted_at_epoch_ms`. 최상위 폴더는 `parent_id`가 NULL이다. |
+| `ordinary_notes` (형식 2 이상) | `id`, `title`, `body`, `folder_id`, `deleted_at_epoch_ms`, `created_at_epoch_ms`, `updated_at_epoch_ms`, `body_format`, `is_favorite`. 폴더 밖의 메모는 `folder_id`가 NULL이다. |
+| `app_settings` | `id=1`. `default_focus_mode`, `font_step`, `last_minutes`, `last_stopwatch`, `wallpaper_enabled`, `wallpaper_color_argb`, `calendar_hide_uncategorized`, `completed_tasks_last`, `checklist_start_mode`, `calendar_start_mode`, `last_calendar_category_id`, `show_calendar_in_notes`·`notes_start_view` (형식 2 이상). 이전 파일의 선택적 열 기본값은 아래 가져오기 항목을 참고한다. |
 | `focus_presets` | `position` 0·1·2의 세 행과 각 `minutes`. 저장된 세 프리셋 순서 유지 |
 | `focus_state` | `id=1`. `selected_task_id`, `selected_category_id`, `timer_task_id`, `title`, `mode`, `status`, `was_running`, `remaining_ms`, `elapsed_ms` |
 
 ## 값 해석
 
 - ID는 문자열이며 동일 파일 안의 연결을 보존한다. 항목 소속은 별도 분류 테이블의 ID를 참조한다.
-- `tasks.position`은 활성/휴지통을 포함한 원본 전체 배열 순서이다. 활성 목록은 해당 category_id, deleted_at_epoch_ms=0을 고르고 position순으로 읽는다. 휴지통 표시 순서는 deleted_at_epoch_ms 내림차순이다.
+- `tasks.position`은 활성과 휴지통을 포함한 원본 배열 순서다. 활성 목록은 해당 `category_id`의 삭제 시각 0인 할 일을 `position` 순으로 표시한다. 프리셋을 휴지통에 보내면 해당 프리셋의 할 일은 개별 휴지통 목록에서도 숨긴다. 할 일과 프리셋은 각각 삭제 시각 내림차순으로 표시한다.
 - 완료/설정 불리언은 정수 0 또는 1. 삭제 시각은 0이면 활성, 양수이면 휴지통이다. 복원 시 해당 값을 0으로 바꾸는 의미다. 별도 중복 휴지통 테이블은 두지 않는다.
 - `focus_mode`: `unassigned`(미지정/0분), `timer`, `stopwatch`. `focus_minutes`는 원래 저장값 0~180을 보존한다. 스탑워치에서는 이 숫자를 카운트다운으로 사용하지 않는다.
 - `stopwatch_elapsed_ms`는 항목별 누적 밀리초다. 현재 실행 중인 스탑워치 항목도 백업 시점까지 계산하여 기록한다.
@@ -42,7 +42,7 @@
 - `note_folders.parent_id`는 상위 폴더의 ID를 가리킨다. 폴더 관계에 순환은 허용하지 않는다. 같은 상위 폴더 안에서는 휴지통에 보낸 폴더의 이름도 예약한다. 이름 비교에서는 ASCII 대소문자를 구분하지 않는다.
 - 폴더를 휴지통에 보내면 그 폴더의 `deleted_at_epoch_ms`에 시각을 기록한다. 함께 숨겨지는 하위 폴더·메모의 기존 삭제 시각과 소속도 파일에 보존한다.
 - `ordinary_notes.is_favorite`는 즐겨찾기 여부를 0 또는 1로 기록한다. 노트 탭에서 캘린더를 표시하는 설정은 `app_settings.show_calendar_in_notes`에 0 또는 1로 기록한다. `app_settings.notes_start_view`는 `recent`(최근 메모) 또는 `folders`(폴더)다. 형식 1에서 가져올 때 기본값은 각각 0과 `recent`다.
-- 실행 중인 타이머/스탑워치는 **백업 안에서만** `paused`로 기록하고 `was_running=1`로 원래 상태를 남긴다. 만료된 카운트다운은 `finished`다. 원본 실행은 계속된다. 형식 1과 2에서 `remaining_ms`·`elapsed_ms`는 백업 순간의 값이다. `paused`로 기록한 측정은 복원 후 사용자가 재개할 때까지 백업 시점의 시간을 유지한다. 기기 부팅 번호·elapsedRealtime·과거 종료 시각은 옮기지 않는다.
+- 실행 중인 타이머/스탑워치는 **백업 안에서만** `paused`로 기록하고 `was_running=1`로 원래 상태를 남긴다. 만료된 카운트다운은 `finished`다. 원본 실행은 계속된다. `remaining_ms`·`elapsed_ms`는 백업 순간의 값이다. `paused`로 기록한 측정은 복원 후 사용자가 재개할 때까지 백업 시점의 시간을 유지한다. 기기 부팅 번호·elapsedRealtime·과거 종료 시각은 옮기지 않는다.
 - UI 선택 ID가 더 이상 존재하지 않으면 task 참조는 NULL, 선택 목록은 기본 목록으로 기록한다.
 
 ## 생성 및 검증
@@ -57,7 +57,7 @@
 
 ## 가져오기
 
-v1.26에서 내보내기를, v1.27에서 가져오기를 도입했다. v1.32부터 형식 2도 지원한다. 파일 검사와 사용자 확인 후 데이터를 교체한다. 형식 1을 가져올 때는 기기에 있는 일반 메모·폴더와 노트 휴지통을 유지한다. 형식 2를 가져올 때는 이 데이터도 파일 내용으로 교체한다. 파일 선택이나 교체를 취소하면 기존 데이터를 유지한다. v1.27~v1.31 앱의 가져오기에는 형식 1 파일이 필요하다. BaseNote DB를 옮기려면 먼저 이 명세에 맞춰 변환해야 한다.
+v1.26에서 내보내기를, v1.27에서 가져오기를 도입했다. v1.27~v1.31은 형식 1, v1.32~v1.36은 형식 1~2, v1.37부터는 형식 1~3을 가져올 수 있다. 파일 검사와 사용자 확인 후 데이터를 교체한다. 형식 1을 가져올 때는 기기에 있는 일반 메모·폴더와 노트 휴지통을 유지한다. 형식 2와 3을 가져올 때는 이 데이터도 파일 내용으로 교체한다. 파일 선택이나 교체를 취소하면 기존 데이터를 유지한다. BaseNote DB를 옮기려면 먼저 이 명세에 맞춰 변환해야 한다.
 
 ### v1.30 선택적 표시 설정
 
@@ -88,3 +88,9 @@ v1.26에서 내보내기를, v1.27에서 가져오기를 도입했다. v1.32부�
 `task_categories.preset_id`는 `checklist_presets.id`와 연결된다. 프리셋 기본 목록과 마지막 목록은 각각 `default_category_id`, `last_category_id`로 보존하며 둘 다 해당 프리셋에 속한다. 앱에서 활성 프리셋을 고르는 기준은 `focus_state.selected_category_id`가 속한 프리셋이다. 프리셋의 순환 순서는 `checklist_presets.position`으로 보존한다.
 
 이 확장 없이 저장한 이전 형식 1·2의 목록과 할 일은 첫 프리셋 `default`에 들어간다. 그 프리셋은 제목 ‘체크리스트’, 기본 목록 ID `default`, 마지막 목록은 기존 `selected_category_id`를 사용한다. 기존 형식 2를 지원하는 구버전은 목록과 할 일의 기존 열을 가져온다.
+
+### v1.37 프리셋 휴지통과 목록 이동
+
+형식 3은 `checklist_presets.deleted_at_epoch_ms`에 프리셋 삭제 시각을 정수로 기록한다. 0은 활성, 양수는 휴지통이다. 함께 숨겨진 목록과 할 일의 소속, 할 일을 따로 삭제한 시각, 항목 순서는 그대로 저장한다. 형식 1·2의 프리셋 삭제 시각은 0으로 읽는다.
+
+형식 3에는 활성 프리셋이 하나 이상 있어야 하며 `focus_state.selected_category_id`는 활성 프리셋의 목록을 가리킨다. 처음 생성된 프리셋이 영구 삭제되거나 기본 목록이 다른 프리셋으로 이동할 수 있으므로 기본 목록은 각 프리셋의 `default_category_id`로 결정한다.
