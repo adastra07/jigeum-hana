@@ -34,8 +34,13 @@ class BackupImporterTest {
     }
     @Test fun exportedDataRoundTripsIncludingOrderTrashSettingsAndPausedStopwatch() {
         val store = Store(context)
-        store.saveCategories(listOf(TaskCategory("other", "먼저"), TaskCategory(DEFAULT_CATEGORY, "나중")))
-        store.saveTasks(listOf(Task("watch", "시간", stopwatch = true, stopwatchMs = 123456), Task("trash", "삭제", categoryId = "other", deletedAt = 12)))
+        val categories = listOf(TaskCategory("other", "먼저", "준비\n마무리"), TaskCategory(DEFAULT_CATEGORY, "나중"))
+        store.saveCategories(categories)
+        val start = LocalDate.of(2026, 12, 1)
+        val routine = TaskRoutine(RoutinePeriod.MONTHLY, 31, start, skipShortMonths = true)
+        val task = Task("trash", "삭제", done = true, categoryId = "other", deletedAt = 12,
+            isPinned = true, routine = routine, routineResetOn = routine.nextAfter(start))
+        store.saveTasks(listOf(Task("watch", "시간", stopwatch = true, stopwatchMs = 123456), task))
         store.presets = listOf(0, 20, 180); store.fontStep = 8; store.wallpaperEnabled = false
         store.showCalendarInNotes = true
         store.notesStartView = "folders"
@@ -58,6 +63,8 @@ class BackupImporterTest {
         val memos = listOf(memo, hiddenMemo, memoTrash)
         memos.forEach { repo.save(it) }
         val file = backup(); val snapshot = BackupImporter.read(context, file)
+        assertEquals(task, snapshot.tasks.single { it.id == task.id })
+        assertEquals(categories, snapshot.taskCategories)
         store.saveTasks(listOf(Task(text = "임시"))); store.presets = listOf(1,2,3); store.fontStep = 0
         store.showCalendarInNotes = false
         store.notesStartView = "recent"
@@ -79,6 +86,66 @@ class BackupImporterTest {
         assertEquals("watch", store.selected); assertEquals("other", store.category)
         assertFalse(File(context.filesDir,"import-undo.json").exists())
         repo.close(); SQLiteDatabase.deleteDatabase(file)
+    }
+
+    @Test fun earlierVersionTwoBackupWithoutChecklistColumnsUsesDefaults() {
+        val task = Task(id = "old", text = "기존 할 일", done = true, completedAt = 10)
+        Store(context).saveTasks(listOf(task))
+        val file = backup()
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("DROP TABLE checklist_presets")
+            val original = context.assets.open("backup-schema-v1.sql").bufferedReader().use { it.readText() }.split(';').map { it.trim() }
+            val columns = mapOf(
+                "task_categories" to "id,name,position",
+                "tasks" to "id,title,category_id,position,completed,focus_mode,focus_minutes,stopwatch_elapsed_ms,deleted_at_epoch_ms,completed_at_epoch_ms"
+            )
+            columns.forEach { (table, fields) ->
+                db.execSQL("CREATE TEMP TABLE original_rows AS SELECT $fields FROM $table")
+                db.execSQL("DROP TABLE $table")
+                db.execSQL(original.single { it.startsWith("CREATE TABLE $table (") })
+                db.execSQL("INSERT INTO $table SELECT * FROM original_rows")
+                db.execSQL("DROP TABLE original_rows")
+            }
+        }
+        val snapshot = BackupImporter.read(context, file)
+        assertEquals(listOf(task), snapshot.tasks)
+        assertEquals("", snapshot.taskCategories.single().template)
+        assertEquals(listOf(ChecklistPreset.DEFAULT), snapshot.checklistPresets)
+        SQLiteDatabase.deleteDatabase(file)
+    }
+
+    @Test fun checklistPresetsRoundTripWithIndependentListsTitlesAndLastSelections() {
+        val store = Store(context)
+        val home = TaskCategory(id = "home", name = "집")
+        store.saveCategories(store.categories() + home)
+        store.category = home.id
+        assertTrue(store.renameChecklistPreset(DEFAULT_CHECKLIST_PRESET, "일상"))
+        assertTrue(store.addChecklistPreset("업무"))
+        val work = store.activeChecklistPreset()
+        assertEquals(listOf(work.defaultCategoryId), store.checklistCategories().map { it.id })
+        val inbox = TaskCategory(id = "inbox", name = "접수", presetId = work.id)
+        val other = TaskCategory(id = "active", name = "진행 중", presetId = work.id)
+        store.saveCategories(store.categories() + inbox + other)
+        store.category = inbox.id
+        val tasks = listOf(Task(id = "home-task", text = "집안일", categoryId = home.id),
+            Task(id = "work-task", text = "업무", categoryId = other.id, isPinned = true))
+        store.saveTasks(tasks)
+        val expected = store.checklistPresets()
+        val file = backup()
+        val snapshot = BackupImporter.read(context, file)
+        assertEquals(expected, snapshot.checklistPresets)
+        store.category = home.id
+        store.renameChecklistPreset(DEFAULT_CHECKLIST_PRESET, "다른 이름")
+        BackupImporter.restore(context, snapshot)
+        assertEquals(expected, store.checklistPresets())
+        assertEquals(inbox.id, store.category)
+        assertEquals(tasks, store.tasks())
+        store.removeCategory(other.id)
+        assertEquals(work.defaultCategoryId, store.tasks().single { it.id == "work-task" }.categoryId)
+        assertEquals(home.id, store.tasks().single { it.id == "home-task" }.categoryId)
+        assertTrue(store.selectChecklistPreset(DEFAULT_CHECKLIST_PRESET))
+        assertEquals(home.id, store.category)
+        SQLiteDatabase.deleteDatabase(file)
     }
     @Test fun versionOneRestoreKeepsLiveMemoFoldersAndTrash() {
         val storedTask = Task(id = "old-task", text = "이전 백업")
