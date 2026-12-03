@@ -20,7 +20,7 @@ Kotlin 소스는 [focuswallpaper](../../app/src/main/java/com/adastra/focuswallp
 | 목록·분류 전환 | `CategoryStrip.kt`, `CategoryOrderControls.kt`, `StartupSelection.kt` | 두 화면의 공통 조작, 첫 실행과 탭 복귀의 선택 차이 |
 | 집중·기기 연동 | `TimerState.kt`, `TimerEngine.kt`, `WallpaperRenderer.kt` | 측정 상태, 완료 알람·알림 조작, 홈·잠금 배경 적용과 문구 제거 |
 | 캘린더 | `CalendarUi.kt`, `CalendarMonthView.kt`, `NoteEditorActivity.kt`, `NoteRepository.kt` | 월간 표시 → 날짜 목록 → 편집, 자동 저장, SQLite `notes.db` |
-| 노트 | `NotesUi.kt`, `NoteEditorActivity.kt`, `NoteFolderPaths.kt`, `NoteRepository.kt` | 최근 메모와 즐겨찾기, 하위 폴더 탐색, 일반 메모 자동 저장과 폴더 선택 |
+| 노트 | `NotesUi.kt`, `NoteEditorActivity.kt`, `NoteFolderPaths.kt`, `NoteRepository.kt`, `MainActivity.kt` | 최근 메모 검색과 즐겨찾기, 하위 폴더, 메모 일괄 이동, 일반 메모 자동 저장, 화면 복귀 상태 |
 | 삭제·복원 | `TrashUi.kt`, `NotesUi.kt`, `Store.kt`, `NoteRepository.kt` | 할 일·캘린더·노트 휴지통의 공통 UI, 폴더와 하위 내용의 복원 |
 | 백업 | `BackupExporter.kt`, `BackupImporter.kt`, `BackupDatabase.kt` | 두 저장소의 스냅샷, 파일 검사, 교체 실패 시 복구. [기본 SQL 스키마](../../app/src/main/assets/backup-schema-v1.sql) · [형식 2 확장](../../app/src/main/assets/backup-schema-v2-extension.sql) |
 
@@ -29,6 +29,8 @@ Kotlin 소스는 [focuswallpaper](../../app/src/main/java/com/adastra/focuswallp
 - **항목과 목록의 정렬** — 할 일은 항목의 중심이 이웃 행에 들어갈 때 이동한다. 대화에서 요청한 상단 목록·분류의 드래그 정렬은 후속 항목이다. v1.31의 두 화면은 이름을 길게 누른 뒤 같은 화살표 컨트롤을 쓴다.
 - **시작과 복귀** — 시작 선택의 초기값은 체크리스트 ‘이전 선택’, 캘린더 ‘맨 왼쪽’, 노트 ‘최근 메모’다. 캘린더에서 ‘기본’은 미분류, ‘맨 왼쪽’은 모두다. 숨기거나 삭제한 선택은 보이는 첫 항목으로 대체한다. 노트에서 ‘폴더’를 고르면 최상위에서 시작한다. 같은 실행 중 탭을 오가면 보던 위치를 유지한다.
 - **노트 폴더와 휴지통** — 폴더 ID와 상위 폴더 ID로 계층을 유지한다. 폴더를 휴지통으로 보내면 하위 내용은 숨기고 각각의 소속과 삭제 상태를 보존한다. 폴더 복원 시 이전에 삭제한 내용은 휴지통에서 따로 복원한다. 노트 휴지통 영구 삭제는 할 일과 캘린더에 영향을 주지 않는다.
+- **노트 이동** — 폴더 이동은 하위 폴더의 상대 구조와 휴지통 상태를 보존한다. 이름이 겹치면 번호를 붙이고, 현재 위치·자기 자신·하위 폴더는 이동 대상에서 제외한다. 여러 메모의 이동은 한 트랜잭션 안에서 소속만 바꾼다. [저장소 테스트](../../app/src/test/java/com/adastra/focuswallpaper/NoteRepositoryTest.kt)
+- **최근 메모 검색** — `NotesUi`는 `NoteRepository.ordinaryNotes()`로 읽은 활성 일반 메모의 제목·본문을 검색한다. 검색 결과의 즐겨찾기·최근 수정 순서와 선택 범위를 유지한다. `MainActivity`는 화면 재생성 시 검색어를 복원한다. [화면 테스트](../../app/src/test/java/com/adastra/focuswallpaper/NotesUiTest.kt)
 - **화면 크기와 터치** — 체크리스트와 달력의 분류 줄, 추가 버튼과 내용 시작 위치를 함께 비교한다. 큰 글자, 긴 분류명, 키보드를 연 상태에서 버튼과 입력란이 잘리는지 확인한다.
 - **기기에서 확인할 부분** — 잠금·절전·재부팅 뒤의 시간과 알림, 배경 적용·해제, 실제 손가락으로 하는 스크롤과 드래그는 실기기 확인 대상으로 기록한다. 정확한 알람 권한이 없으면 완료 알림이 늦어질 수 있다.
 - **기기 간 데이터 이동** — 백업 DB는 사용자가 선택한 시점의 파일이다. 개인 DB나 서명 키는 저장소에 올리지 않는다.
@@ -43,4 +45,4 @@ JDK 17, Android SDK Platform 35와 Build Tools 35.0.0을 준비하고 Android St
 
 Windows에서는 `gradlew.bat testDebugUnitTest lintDebug assembleDebug`를 사용한다. APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성된다.
 
-[Android Debug APK](../../.github/workflows/android-debug.yml)는 PR, main 푸시, 수동 실행에서 같은 검사를 수행한다. [기존 공개 APK 워크플로](../../.github/workflows/publish-apk.yml)는 v1.13 산출물 전용이다. v1.31 기능 변경 당시 [빌드 #53](https://github.com/adastra07/jigeum-hana/actions/runs/45333083629)은 테스트 90개, lint, APK 빌드를 통과했다. 이후 변경도 해당 버전의 검증 결과와 실기기 확인 여부를 [변경 기록](../REQUESTS_AND_CHANGELOG.md)에 남긴다.
+[Android Debug APK](../../.github/workflows/android-debug.yml)는 PR, main 푸시, 수동 실행에서 같은 검사를 수행한다. CI는 APK와 검증 보고서를 산출물로 올린다. 기존 설치본의 업데이트를 확인할 때는 제공할 APK와 기존 APK의 서명 인증서를 `apksigner verify --print-certs`로 비교한다. 버전별 CI, 서명 비교, 남은 실기기 확인은 [변경 기록](../REQUESTS_AND_CHANGELOG.md)에 남긴다. [기존 공개 APK 워크플로](../../.github/workflows/publish-apk.yml)는 v1.13 산출물 전용이다.
