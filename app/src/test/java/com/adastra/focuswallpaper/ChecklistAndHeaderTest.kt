@@ -37,7 +37,7 @@ class ChecklistAndHeaderTest {
     private fun labels(root: View): List<String> {
         return listOf("tasks:pinned-card", "tasks:main-card").flatMap { cardTag ->
             val card = find(root) { it.tag == cardTag } as? ViewGroup ?: return@flatMap emptyList()
-            (0 until card.childCount).map { ((card.getChildAt(it) as ViewGroup).getChildAt(1) as TextView).text.toString() }
+            (0 until card.childCount).mapNotNull { ((card.getChildAt(it) as? ViewGroup)?.getChildAt(1) as? TextView)?.text?.toString() }
         }
     }
     private fun preview(view: View,name: String) {
@@ -69,6 +69,10 @@ class ChecklistAndHeaderTest {
         val pinnedCard = tag(root, "tasks:pinned-card")
         assertEquals(android.graphics.Color.WHITE, (pinnedCard.background as GradientDrawable).color!!.defaultColor)
         assertTrue(pinnedCard.bottom < tag(root, "tasks:main-card").top)
+        tag(root, "tasks:pin:other").performClick()
+        assertEquals(listOf("다른 할 일", title.text.toString()), labels(root))
+        assertEquals("일반 할 일이 없습니다", ((tag(root, "tasks:main-card") as ViewGroup).getChildAt(0) as TextView).text.toString())
+        tag(root, "tasks:pin:other").performClick()
         tag(root, "tasks:pin:multi").performClick()
         assertFalse(store.tasks().first { it.id == "multi" }.isPinned)
         assertNull(find(root) { it.tag == "tasks:pinned-card" })

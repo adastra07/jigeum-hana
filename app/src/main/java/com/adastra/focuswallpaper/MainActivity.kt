@@ -327,15 +327,16 @@ class MainActivity : Activity() {
         val groups = buildList {
             if (pinned.isNotEmpty()) {
                 add(card(page).apply { tag = "tasks:pinned-card" } to pinned)
+                gap(page, 8)
             }
-            if (other.isNotEmpty() || tasks.isEmpty()) {
-                if (pinned.isNotEmpty()) gap(page, 8)
-                val regularCard = card(page).apply { tag = "tasks:main-card" }
-                if (tasks.isEmpty()) regularCard.addView(text("할 일을 추가해 주세요", 14f, muted).apply {
+            val regularCard = card(page).apply { tag = "tasks:main-card" }
+            if (other.isEmpty()) {
+                val message = if (pinned.isEmpty()) "할 일을 추가해 주세요" else "일반 할 일이 없습니다"
+                regularCard.addView(text(message, 14f, muted).apply {
                     setPadding(dp(10), dp(14), dp(10), dp(14))
                 })
-                add(regularCard to other)
             }
+            add(regularCard to other)
         }
         val categoryId = store.category
         val reorder = TaskDragReorder(groups.map { it.first }, pageScroll) { ids ->
