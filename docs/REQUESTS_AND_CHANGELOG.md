@@ -1,6 +1,6 @@
 # 지금 하나 — 요청 사항 및 업데이트 내역
 
-기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.37 (versionCode 39)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
+기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.38 (versionCode 40)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
 
 ## 개발 상태 — 2026-12-03 확인
 
@@ -14,6 +14,7 @@
 | 개발 문서와 인수인계 | `docs/development-handoff` · `7564bb6` | [초안 PR #10](https://github.com/adastra07/jigeum-hana/pull/10) |
 | 체크리스트 루틴과 프리셋 | v1.36 · `checklist-routines` · `62186bf` | [초안 PR #11](https://github.com/adastra07/jigeum-hana/pull/11) |
 | 목록 이동과 프리셋 휴지통 | v1.37 · `checklist-preset-management` · 기준 `62186bf` | [초안 PR #12](https://github.com/adastra07/jigeum-hana/pull/12) |
+| 기본 목록 삭제 | v1.38 · `checklist-default-list-delete` · 기준 `f80a4fc` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/checklist-preset-management...checklist-default-list-delete) |
 
 ## 1. 프로젝트 목표와 작업 원칙
 
@@ -173,6 +174,7 @@
 | 1.35 | 체크박스 첫 줄 배치, 제목의 목록 전환, 목록별 템플릿, 루틴화, 항목 고정 | `checklist-routines` |
 | 1.36 | 독립 체크리스트 프리셋, 순환 전환과 제목 편집, 별도 고정 카드 | `checklist-routines` |
 | 1.37 | 프리셋 사이 목록 이동, 프리셋 휴지통과 묶음 복원 | `checklist-preset-management` |
+| 1.38 | 체크리스트 기본 목록 삭제와 할 일 보존 | `checklist-default-list-delete` |
 
 APK 직접 다운로드 링크 요청에 따라 v1.12와 v1.13은 GitHub Release로 공개 배포했다. v1.14부터는 후속 전달 요청에 맞춰 APK 파일로 제공했으며 해당 버전의 Release는 만들지 않았다. 문서 작성도 새 APK 기능 버전으로 계산하지 않는다.
 
@@ -459,3 +461,10 @@ APK 1,963,251 bytes. v1.30과 서명 인증서 일치. SHA-256: `0e24cfa30f2f231
 - 반영 — 순환 버튼을 길게 눌러 현재 프리셋을 삭제한다. 할 일 휴지통 상단의 별도 흰 카드에서 프리셋 전체를 복원하거나 영구 삭제한다. 복원 후에도 따로 삭제했던 할 일은 휴지통에 남는다. 새 내보내기는 백업 형식 3을 사용하며 형식 1~3을 가져올 수 있다. [백업 명세](BACKUP_FORMAT.md#v137-프리셋-휴지통과-목록-이동)
 - 검증 — JDK 17과 Android SDK 35에서 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 실행했다. 테스트 127개가 통과했고 lint 오류는 0개다. 기본 목록 이동과 이름 충돌, 흰 카드의 배치, 묶음 복원과 비우기, 형식 2 가져오기, 첫 프리셋의 영구 삭제 전후 형식 3 왕복을 확인했다. [PR #12](https://github.com/adastra07/jigeum-hana/pull/12) · [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Achecklist-preset-management)
 - 남은 확인 — 실기기에서 v1.36 위에 업데이트 설치하고, 목록 이동과 프리셋 카드 배치를 확인한다.
+
+## v1.38 체크리스트 기본 목록 삭제
+
+- 요청과 결정 — 기본 목록도 ‘목록 삭제’로 지울 수 있게 한다. 삭제하는 프리셋에서 남은 첫 목록을 기본으로 지정하고, 남은 목록이 없으면 ‘할 일’을 새로 만든다.
+- 반영 — 확인창에 새 기본 목록을 안내한다. 삭제한 목록의 할 일과 휴지통 항목은 새 기본 목록으로 옮기며 완료·고정 상태, 순서, 시간 기록을 보존한다. 백업 형식 3에 새 기본 목록과 할 일 소속을 담는다.
+- 검증 — JDK 17과 Android SDK 35에서 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 실행했다. 테스트 129개가 통과했고 lint 오류는 0개다. 삭제 취소, 새 기본 목록 지정, 할 일과 휴지통 항목 보존, 마지막 목록 교체, 형식 3 왕복 복원을 확인했다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Achecklist-default-list-delete)
+- 남은 확인 — 실기기에서 v1.37 위에 업데이트 설치하고, 기본 목록 삭제 확인창과 항목 이동을 확인한다.

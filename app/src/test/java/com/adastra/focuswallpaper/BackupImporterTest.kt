@@ -190,6 +190,41 @@ class BackupImporterTest {
         SQLiteDatabase.deleteDatabase(purgedFile)
     }
 
+    @Test fun deletingTheOnlyListReplacesItWithoutRevivingTheLegacyListOnRestore() {
+        val store = Store(context)
+        val first = store.activeChecklistPreset()
+        val old = store.checklistCategories().single().copy(name = "이전 목록", template = "이전 템플릿")
+        store.saveCategories(listOf(old))
+        val task = Task("kept", "남길 할 일", stopwatchMs = 60)
+        val trash = Task("deleted", "휴지통", deletedAt = 12)
+        store.saveTasks(listOf(task, trash))
+        assertTrue(store.addChecklistPreset("다른 프리셋"))
+        val other = store.activeChecklistPreset()
+        assertTrue(store.selectChecklistPreset(first.id))
+        assertTrue(store.removeCategory(old.id))
+        val replacement = store.checklistCategories().single()
+        assertNotEquals(old.id, replacement.id)
+        assertEquals("할 일", replacement.name)
+        assertEquals("", replacement.template)
+        val expected = first.copy(defaultCategoryId = replacement.id, lastCategoryId = replacement.id)
+        assertEquals(expected, store.activeChecklistPreset())
+        assertEquals(replacement.id, store.category)
+        val kept = listOf(task.copy(categoryId = replacement.id), trash.copy(categoryId = replacement.id))
+        assertEquals(kept, store.tasks())
+
+        val file = backup()
+        val snapshot = BackupImporter.read(context, file)
+        assertEquals(listOf(expected, other), snapshot.checklistPresets)
+        assertTrue(store.selectChecklistPreset(other.id))
+        BackupImporter.restore(context, snapshot)
+        assertEquals(expected, store.activeChecklistPreset())
+        assertEquals(listOf(replacement), store.checklistCategories())
+        assertEquals(kept, store.tasks())
+        assertTrue(store.selectChecklistPreset(other.id))
+        assertEquals(other.defaultCategoryId, store.checklistCategories().single().id)
+        SQLiteDatabase.deleteDatabase(file)
+    }
+
     @Test fun versionOneRestoreKeepsLiveMemoFoldersAndTrash() {
         val storedTask = Task(id = "old-task", text = "이전 백업")
         val store = Store(context)
