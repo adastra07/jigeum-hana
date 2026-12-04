@@ -754,7 +754,7 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun categoryMenu(category: TaskCategory) {
-        val defaultId = store.activeChecklistPreset().defaultCategoryId
+        val preset = store.activeChecklistPreset()
         val body = column().apply { setPadding(dp(16), dp(4), dp(16), dp(4)) }
         body.addView(text("목록 순서", 13f, muted))
         categoryOrderControls(body, category.id)
@@ -769,23 +769,30 @@ class MainActivity : Activity() {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL; minimumHeight = dp(38)
             body.addView(this, LinearLayout.LayoutParams(-1, -2))
         } else null
-        val delete = if (category.id != defaultId) flat("분류 삭제", color = muted) {}.apply {
+        val delete = flat("목록 삭제", color = muted) {}.apply {
+            tag = "tasks:list-delete"
             gravity = Gravity.START or Gravity.CENTER_VERTICAL; minimumHeight = dp(38)
             body.addView(this, LinearLayout.LayoutParams(-1, -2))
-        } else null
+        }
         val dialog = AlertDialog.Builder(this).setTitle(category.name)
             .setView(body).setNegativeButton("닫기", null).create()
         rename.setOnClickListener {
             dialog.dismiss()
             store.categories().firstOrNull { it.id == category.id }?.let { editCategory(it) }
         }
-        move?.setOnClickListener { dialog.dismiss(); chooseChecklistCategoryDestination(category, defaultId == category.id) }
-        delete?.setOnClickListener {
+        move?.setOnClickListener { dialog.dismiss(); chooseChecklistCategoryDestination(category, preset.defaultCategoryId == category.id) }
+        delete.setOnClickListener {
             dialog.dismiss()
-            AlertDialog.Builder(this).setTitle("분류를 삭제할까요?")
-                .setMessage("할 일과 휴지통의 항목은 '${store.checklistCategories().first { it.id == defaultId }.name}' 분류로 이동합니다.")
-                .setNegativeButton("취소", null).setPositiveButton("분류 삭제") { _, _ ->
-                    store.removeCategory(category.id); renderPage()
+            val destination = preset.defaultAfterRemoving(category.id, store.checklistCategories())
+            val message = when {
+                destination == null -> "새 기본 목록 ‘할 일’을 만들고 할 일과 휴지통 항목을 옮깁니다."
+                category.id == preset.defaultCategoryId -> "새 기본 목록은 ‘${destination.name}’입니다. 이 목록에 할 일과 휴지통 항목을 옮깁니다."
+                else -> "할 일과 휴지통 항목을 기본 목록 ‘${destination.name}’에 옮깁니다."
+            }
+            AlertDialog.Builder(this).setTitle("‘${category.name}’ 목록을 삭제할까요?")
+                .setMessage(message)
+                .setNegativeButton("취소", null).setPositiveButton("목록 삭제") { _, _ ->
+                    if (store.removeCategory(category.id)) renderPage() else toast("목록을 삭제하지 못했습니다")
                 }.show()
         }
         fitTextControls(body)

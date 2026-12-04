@@ -193,6 +193,42 @@ class ChecklistAndHeaderTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun deletingDefaultListMakesTheFirstRemainingListDefaultAndKeepsTasks() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val store = Store(activity)
+        val replacement = TaskCategory("work", "업무", "업무 템플릿")
+        val later = TaskCategory("home", "집")
+        store.saveCategories(store.categories() + replacement + later)
+        val task = Task("kept", "남길 할 일", done = true, stopwatch = true, stopwatchMs = 55, isPinned = true)
+        val trashed = Task("trashed", "삭제했던 할 일", deletedAt = 10)
+        store.saveTasks(listOf(task, trashed))
+        val root = activity.window.decorView
+        tag(root, "nav:calendar").performClick()
+        tag(root, "nav:tasks").performClick()
+
+        fun deleteDialog(): AlertDialog {
+            tag(root, "tasks:category:$DEFAULT_CATEGORY").performLongClick()
+            tag(ShadowAlertDialog.getLatestAlertDialog().window!!.decorView, "tasks:list-delete").performClick()
+            return ShadowAlertDialog.getLatestAlertDialog()
+        }
+
+        val confirm = deleteDialog()
+        assertTrue(confirm.findViewById<TextView>(android.R.id.message).text.contains("새 기본 목록은 ‘업무’입니다"))
+        confirm.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+        assertEquals(DEFAULT_CATEGORY, store.activeChecklistPreset().defaultCategoryId)
+        deleteDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(replacement.id, store.activeChecklistPreset().defaultCategoryId)
+        assertEquals(replacement.id, store.activeChecklistPreset().lastCategoryId)
+        assertEquals(replacement.id, store.category)
+        assertEquals(listOf(replacement, later), store.checklistCategories())
+        assertEquals(listOf(task.copy(categoryId = replacement.id), trashed.copy(categoryId = replacement.id)), store.tasks())
+        assertNull(find(root) { it.tag == "tasks:category:$DEFAULT_CATEGORY" })
+        assertEquals(listOf(task.text), labels(root))
+        controller.pause().stop().destroy()
+    }
+
     @Test fun taskEditorStoresTheRoutineAndNextLaunchClearsAnOverdueCheck() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
