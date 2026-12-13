@@ -20,6 +20,7 @@ Kotlin 소스는 [focuswallpaper](../../app/src/main/java/com/adastra/focuswallp
 | 할 일 루틴 | `TaskRoutine.kt`, `TaskRoutineEditor.kt`, `MainActivity.kt`, `TaskOrder.kt` | 설정일 기준 반복, 짧은 달 처리, 기기 현지 날짜 변경 시 완료 체크 해제 |
 | 목록·분류 전환 | `CategoryStrip.kt`, `CategoryOrderControls.kt`, `StartupSelection.kt` | 두 화면의 공통 조작, 첫 실행과 탭 복귀의 선택 차이 |
 | 집중·기기 연동 | `TimerState.kt`, `TimerEngine.kt`, `WallpaperRenderer.kt` | 측정 상태, 완료 알람·알림 조작, 홈·잠금 배경 적용과 문구 제거 |
+| 임시 알림 | [temporary 패키지](../../app/src/main/java/com/adastra/focuswallpaper/temporary/) | 접이식 설정, 요일별 현지 시각 계산, 일회성 시스템 알람·알림 |
 | 캘린더 | `CalendarUi.kt`, `CalendarMonthView.kt`, `NoteEditorActivity.kt`, `NoteRepository.kt` | 월간 표시 → 날짜 목록 → 편집, 자동 저장, SQLite `notes.db` |
 | 노트 | `NotesUi.kt`, `NoteEditorActivity.kt`, `NoteFolderPaths.kt`, `NoteRepository.kt`, `MainActivity.kt` | 최근 메모 검색과 즐겨찾기, 하위 폴더, 메모 일괄 이동, 일반 메모 자동 저장, 화면 복귀 상태 |
 | 삭제·복원 | `TrashUi.kt`, `MainActivity.kt`, `NotesUi.kt`, `Store.kt`, `NoteRepository.kt` | 할 일·캘린더·노트 휴지통의 공통 UI, 프리셋과 목록·할 일의 복원, 폴더와 하위 내용의 복원 |
@@ -34,6 +35,8 @@ Kotlin 소스는 [focuswallpaper](../../app/src/main/java/com/adastra/focuswallp
 - **체크리스트 기본 목록 삭제** — 같은 프리셋에 남은 첫 목록을 기본으로 지정한다. 목록이 하나뿐이었다면 새 ID로 ‘할 일’을 만든다. 삭제한 목록의 할 일은 순서, 집중 기록, 휴지통 상태를 보존하고 목록 ID만 바꾼다. 활성 선택, 프리셋의 기본·마지막 목록, 항목과 목록 변경을 같은 SharedPreferences 커밋으로 기록한다. [체크리스트 UI 테스트](../../app/src/test/java/com/adastra/focuswallpaper/ChecklistAndHeaderTest.kt) · [백업 테스트](../../app/src/test/java/com/adastra/focuswallpaper/BackupImporterTest.kt)
 - **프리셋 휴지통** — 프리셋의 삭제 시각으로 묶음 전체를 숨기고 자식의 소속과 개별 삭제 상태를 보존한다. 프리셋 복원 시 기존 삭제 상태를 사용한다. 프리셋에 속한 집중을 해제하며, 루틴 체크 해제는 활성 프리셋에 적용하고 복원 후 만료 여부를 다시 확인한다. 영구 삭제와 비우기는 목록·프리셋·할 일을 한 번에 갱신한다. 형식 3은 이전 첫 프리셋이나 목록의 ID가 없어도 가져올 수 있다. [휴지통 UI 테스트](../../app/src/test/java/com/adastra/focuswallpaper/TrashUiTest.kt) · [백업 테스트](../../app/src/test/java/com/adastra/focuswallpaper/BackupImporterTest.kt)
 - **시작과 복귀** — 시작 선택의 초기값은 체크리스트 ‘이전 선택’, 캘린더 ‘맨 왼쪽’, 노트 ‘최근 메모’다. 캘린더에서 ‘기본’은 미분류, ‘맨 왼쪽’은 모두다. 숨기거나 삭제한 선택은 보이는 첫 항목으로 대체한다. 노트에서 ‘폴더’를 고르면 최상위에서 시작한다. 같은 실행 중 탭을 오가면 보던 위치를 유지한다.
+- **임시 알림** — 전체·요일 스위치를 모두 적용하고, 다음 알림 한 건만 예약한다. 늦게 전달되어도 같은 요일 시간대 안에서 한 번만 통지하고 지난 시각을 연달아 재생하지 않는다. 재부팅·앱 업데이트·기기 시각이나 시간대 변경 시 다시 예약한다. 알림의 소리·진동 조합은 별도 Android 채널을 쓰며 기기의 알림 채널과 방해금지 설정이 우선한다.
+- **임시 알림 제거** — `temporary/`의 소스와 테스트, `MainActivity`의 설정 표시·화면 상태·예약 호출, 매니페스트의 `TemporaryReminderReceiver`와 진동 권한을 제거하면 된다. 기존 설치에서 정리하려면 이 기능의 예약·알림과 `temporary_reminders_*` 채널, 별도 `temporary_reminders` 환경설정을 대상으로 한다. 백업 DB와 기존 집중 타이머의 저장 구조는 건드릴 필요가 없다. [알림 테스트](../../app/src/test/java/com/adastra/focuswallpaper/temporary/)
 - **노트 폴더와 휴지통** — 폴더 ID와 상위 폴더 ID로 계층을 유지한다. 폴더를 휴지통으로 보내면 하위 내용은 숨기고 각각의 소속과 삭제 상태를 보존한다. 폴더 복원 시 이전에 삭제한 내용은 휴지통에서 따로 복원한다. 노트 휴지통 영구 삭제는 할 일과 캘린더에 영향을 주지 않는다.
 - **노트 이동** — 폴더 이동은 하위 폴더의 상대 구조와 휴지통 상태를 보존한다. 이름이 겹치면 번호를 붙이고, 현재 위치·자기 자신·하위 폴더는 이동 대상에서 제외한다. 여러 메모의 이동은 한 트랜잭션 안에서 소속만 바꾼다. [저장소 테스트](../../app/src/test/java/com/adastra/focuswallpaper/NoteRepositoryTest.kt)
 - **최근 메모 검색** — `NotesUi`는 `NoteRepository.ordinaryNotes()`로 읽은 활성 일반 메모의 제목·본문을 검색한다. 검색 결과의 즐겨찾기·최근 수정 순서와 선택 범위를 유지한다. `MainActivity`는 화면 재생성 시 검색어를 복원한다. [화면 테스트](../../app/src/test/java/com/adastra/focuswallpaper/NotesUiTest.kt)

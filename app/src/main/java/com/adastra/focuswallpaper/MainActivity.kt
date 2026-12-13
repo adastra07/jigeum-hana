@@ -24,6 +24,8 @@ import android.text.TextUtils
 import android.view.*
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import com.adastra.focuswallpaper.temporary.TemporaryReminderSettings
+import com.adastra.focuswallpaper.temporary.TemporaryReminders
 import java.time.LocalDate
 
 class MainActivity : Activity() {
@@ -55,6 +57,7 @@ class MainActivity : Activity() {
     private var calendarResizePosted = false
     private var screen = "tasks"
     private var otherSettingsExpanded = false
+    private val temporaryReminderSettings by lazy { TemporaryReminderSettings(this, ::requestNotifications) }
     private var renderedSelection: String? = null
     private var routineDay: LocalDate? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -111,6 +114,7 @@ class MainActivity : Activity() {
         trashKind = savedInstanceState?.getString("trashKind") ?: "tasks"
         screen = savedInstanceState?.getString("screen") ?: "tasks"
         otherSettingsExpanded = savedInstanceState?.getBoolean("otherSettingsExpanded") ?: false
+        temporaryReminderSettings.expanded = savedInstanceState?.getBoolean("temporaryRemindersExpanded") == true
         if (store.checklistCategories().none { it.id == store.category }) store.category = checklistPreset.defaultCategoryId
         if (active() && store.timer.taskId.isEmpty()) {
             val id = store.tasks().firstOrNull { it.deletedAt == 0L && it.text == store.timer.title }?.id ?: store.selected
@@ -878,6 +882,7 @@ class MainActivity : Activity() {
             }
         }
         otherSettings()
+        temporaryReminderSettings.render(page)
         page.addView(text("지금 하나 ${packageManager.getPackageInfo(packageName, 0).versionName}", 11f, muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) })
     }
     private fun otherSettings() {
@@ -1146,7 +1151,15 @@ class MainActivity : Activity() {
         else if (!TimerEngine.notificationsAllowed(this)) toast("설정에서 앱 알림을 허용해 주세요.")
     }
     private fun openSettings(intent: Intent) { try { startActivity(intent) } catch (_: ActivityNotFoundException) { toast("휴대전화의 앱 설정에서 변경해 주세요.") } }
-    override fun onResume() { super.onResume(); TimerEngine.sync(this); renderPage(); calendarUi.refreshDay(); handler.removeCallbacks(tick); handler.post(tick) }
+    override fun onResume() {
+        super.onResume()
+        TimerEngine.sync(this)
+        TemporaryReminders(this).sync()
+        renderPage()
+        calendarUi.refreshDay()
+        handler.removeCallbacks(tick)
+        handler.post(tick)
+    }
     override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
     @Deprecated("Deprecated in Java") override fun onBackPressed() {
         if (screen == "notes" && notesUi.back()) return
@@ -1160,9 +1173,12 @@ class MainActivity : Activity() {
         outState.putString("notesSearchQuery", notesUi.searchQuery)
         outState.putBoolean("notesSelecting", notesUi.selecting); outState.putStringArrayList("notesSelectedMemoIds", notesUi.selectedMemos())
         outState.putBoolean("otherSettingsExpanded", otherSettingsExpanded)
+        outState.putBoolean("temporaryRemindersExpanded", temporaryReminderSettings.expanded)
         super.onSaveInstanceState(outState) }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults); TimerEngine.sync(this)
+        TemporaryReminders(this).sync()
+        if (screen == "settings") renderPage()
     }
     // Keep ordinary controls compact, but let text and its containers grow with font size.
     private fun fitTextControls(view: View): Boolean {
