@@ -1,6 +1,7 @@
 package com.adastra.focuswallpaper
 
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Rect
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
@@ -37,8 +38,11 @@ class OtherSettingsTest {
     }
     private fun preview(view: View, name: String) {
         val scroll=find(view) { it is ScrollView } as ScrollView
-        scroll.scrollTo(0,(scroll.getChildAt(0).height-scroll.height).coerceAtLeast(0));flush()
         val box=tagged(view,"settings:other-box")
+        val bounds = Rect(0, 0, box.width, box.height)
+        scroll.offsetDescendantRectToMyCoords(box, bounds)
+        scroll.scrollTo(0, bounds.top)
+        flush()
         val boxPosition=IntArray(2).also { box.getLocationOnScreen(it) }
         val viewport=IntArray(2).also { scroll.getLocationOnScreen(it) }
         assertTrue("Other settings header is reachable",boxPosition[1] >= viewport[1])

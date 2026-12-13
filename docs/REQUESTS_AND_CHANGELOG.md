@@ -1,6 +1,6 @@
 # 지금 하나 — 요청 사항 및 업데이트 내역
 
-기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.38 (versionCode 40)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
+기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.39 (versionCode 41)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
 
 ## 개발 상태 — 2026-12-03 확인
 
@@ -14,7 +14,8 @@
 | 개발 문서와 인수인계 | `docs/development-handoff` · `7564bb6` | [초안 PR #10](https://github.com/adastra07/jigeum-hana/pull/10) |
 | 체크리스트 루틴과 프리셋 | v1.36 · `checklist-routines` · `62186bf` | [초안 PR #11](https://github.com/adastra07/jigeum-hana/pull/11) |
 | 목록 이동과 프리셋 휴지통 | v1.37 · `checklist-preset-management` · 기준 `62186bf` | [초안 PR #12](https://github.com/adastra07/jigeum-hana/pull/12) |
-| 기본 목록 삭제 | v1.38 · `checklist-default-list-delete` · 기준 `f80a4fc` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/checklist-preset-management...checklist-default-list-delete) |
+| 기본 목록 삭제 | v1.38 · `checklist-default-list-delete` · `c9cf3f6` | [초안 PR #13](https://github.com/adastra07/jigeum-hana/pull/13) · [CI #68](https://github.com/adastra07/jigeum-hana/actions/runs/47344715468) |
+| 임시 요일별 알림 | v1.39 · `temporary-reminders` · 기준 `c9cf3f6` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/checklist-default-list-delete...temporary-reminders) |
 
 ## 1. 프로젝트 목표와 작업 원칙
 
@@ -175,6 +176,7 @@
 | 1.36 | 독립 체크리스트 프리셋, 순환 전환과 제목 편집, 별도 고정 카드 | `checklist-routines` |
 | 1.37 | 프리셋 사이 목록 이동, 프리셋 휴지통과 묶음 복원 | `checklist-preset-management` |
 | 1.38 | 체크리스트 기본 목록 삭제와 할 일 보존 | `checklist-default-list-delete` |
+| 1.39 | 접이식 ‘임시’ 설정과 요일별 일회성 알림 | `temporary-reminders` |
 
 APK 직접 다운로드 링크 요청에 따라 v1.12와 v1.13은 GitHub Release로 공개 배포했다. v1.14부터는 후속 전달 요청에 맞춰 APK 파일로 제공했으며 해당 버전의 Release는 만들지 않았다. 문서 작성도 새 APK 기능 버전으로 계산하지 않는다.
 
@@ -468,3 +470,10 @@ APK 1,963,251 bytes. v1.30과 서명 인증서 일치. SHA-256: `0e24cfa30f2f231
 - 반영 — 확인창에 새 기본 목록을 안내한다. 삭제한 목록의 할 일과 휴지통 항목은 새 기본 목록으로 옮기며 완료·고정 상태, 순서, 시간 기록을 보존한다. 백업 형식 3에 새 기본 목록과 할 일 소속을 담는다.
 - 검증 — JDK 17과 Android SDK 35에서 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 실행했다. 테스트 129개가 통과했고 lint 오류는 0개다. 삭제 취소, 새 기본 목록 지정, 할 일과 휴지통 항목 보존, 마지막 목록 교체, 형식 3 왕복 복원을 확인했다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Achecklist-default-list-delete)
 - 남은 확인 — 실기기에서 v1.37 위에 업데이트 설치하고, 기본 목록 삭제 확인창과 항목 이동을 확인한다.
+
+## v1.39 임시 요일별 알림
+
+- 요청과 결정 — 설정에 접이식 ‘임시’ 메뉴를 추가한다. 전체와 요일을 각각 켜고 끈다. 요일별 시간 범위와 알림 이름을 정하고, 매시 지정한 분에 한 번 또는 시작 시각 기준으로 일정 분 간격에 한 번 울리도록 전환한다. 소리와 진동은 각각 설정한다.
+- 반영 — 초기에는 전체와 모든 요일이 꺼져 있다. 켜면 기기 현지 시각에 맞춰 다음 한 건만 예약한다. 종료 시각은 제외하며 늦게 실행된 알림은 시간이 지난 만큼 몰아서 보내지 않는다. 코드, 알림 채널, 기기 설정을 따로 두어 나중에 제거할 수 있게 했다. [개발 안내](development/README.md)
+- 검증 — 새 자동 테스트에서 요일·방식·시간 범위 계산, 서머타임, 한 건씩 예약과 중복 방지, 설정 화면과 스위치 저장을 확인했다. 전체 회귀 검사와 APK 빌드는 `testDebugUnitTest`, `lintDebug`, `assembleDebug`로 실행한다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Atemporary-reminders)
+- 남은 확인 — 실기기에서 업데이트 설치, 화면을 끈 상태와 절전 상태에서의 알림 시각, 소리·진동 네 조합, 재부팅 뒤 예약 복구를 확인한다.
