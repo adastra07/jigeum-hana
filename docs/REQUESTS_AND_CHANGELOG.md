@@ -1,6 +1,6 @@
 # 지금 하나 — 요청 사항 및 업데이트 내역
 
-기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.39 (versionCode 41)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
+기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.40 (versionCode 42)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
 
 ## 개발 상태 — 2026-12-03 확인
 
@@ -15,7 +15,8 @@
 | 체크리스트 루틴과 프리셋 | v1.36 · `checklist-routines` · `62186bf` | [초안 PR #11](https://github.com/adastra07/jigeum-hana/pull/11) |
 | 목록 이동과 프리셋 휴지통 | v1.37 · `checklist-preset-management` · 기준 `62186bf` | [초안 PR #12](https://github.com/adastra07/jigeum-hana/pull/12) |
 | 기본 목록 삭제 | v1.38 · `checklist-default-list-delete` · `c9cf3f6` | [초안 PR #13](https://github.com/adastra07/jigeum-hana/pull/13) · [CI #68](https://github.com/adastra07/jigeum-hana/actions/runs/47344715468) |
-| 임시 요일별 알림 | v1.39 · `temporary-reminders` · 기준 `c9cf3f6` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/checklist-default-list-delete...temporary-reminders) |
+| 임시 요일별 알림 | v1.39 · `temporary-reminders` · `e8c46ee` | [초안 PR #14](https://github.com/adastra07/jigeum-hana/pull/14) · [CI #69](https://github.com/adastra07/jigeum-hana/actions/runs/49154152545) |
+| 임시 알림 목록 | v1.40 · `temporary-alarm-list` · 기준 `e8c46ee` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/temporary-reminders...temporary-alarm-list) |
 
 ## 1. 프로젝트 목표와 작업 원칙
 
@@ -177,6 +178,7 @@
 | 1.37 | 프리셋 사이 목록 이동, 프리셋 휴지통과 묶음 복원 | `checklist-preset-management` |
 | 1.38 | 체크리스트 기본 목록 삭제와 할 일 보존 | `checklist-default-list-delete` |
 | 1.39 | 접이식 ‘임시’ 설정과 요일별 일회성 알림 | `temporary-reminders` |
+| 1.40 | 임시 알림 목록, + 추가, 알림별 요일 다중 선택 | `temporary-alarm-list` |
 
 APK 직접 다운로드 링크 요청에 따라 v1.12와 v1.13은 GitHub Release로 공개 배포했다. v1.14부터는 후속 전달 요청에 맞춰 APK 파일로 제공했으며 해당 버전의 Release는 만들지 않았다. 문서 작성도 새 APK 기능 버전으로 계산하지 않는다.
 
@@ -477,3 +479,10 @@ APK 1,963,251 bytes. v1.30과 서명 인증서 일치. SHA-256: `0e24cfa30f2f231
 - 반영 — 초기에는 전체와 모든 요일이 꺼져 있다. 켜면 기기 현지 시각에 맞춰 다음 한 건만 예약한다. 종료 시각은 제외하며 늦게 실행된 알림은 시간이 지난 만큼 몰아서 보내지 않는다. 코드, 알림 채널, 기기 설정을 따로 두어 나중에 제거할 수 있게 했다. [개발 안내](development/README.md)
 - 검증 — 새 자동 테스트에서 요일·방식·시간 범위 계산, 서머타임, 한 건씩 예약과 중복 방지, 설정 화면과 스위치 저장을 확인했다. 전체 회귀 검사와 APK 빌드는 `testDebugUnitTest`, `lintDebug`, `assembleDebug`로 실행한다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Atemporary-reminders)
 - 남은 확인 — 실기기에서 업데이트 설치, 화면을 끈 상태와 절전 상태에서의 알림 시각, 소리·진동 네 조합, 재부팅 뒤 예약 복구를 확인한다.
+
+## v1.40 임시 알림 목록
+
+- 요청과 결정 — +로 알림을 추가한다. 편집창 위에서 둥근 요일 버튼으로 여러 요일을 선택한 뒤, 이름, 시작·종료 시각, 매시 지정 분 또는 간격을 정한다. 소리와 진동 스위치는 한 줄에 둔다.
+- 반영 — 전체 스위치를 유지하고 각 알림을 따로 켜거나 편집·삭제할 수 있다. 같은 요일과 시각에도 여러 알림을 설정할 수 있다. v1.39 설정을 요일당 알림 하나로 옮긴다.
+- 검증 — JDK 17과 Android SDK 35에서 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 통과했다. 테스트 136개로 + 편집창과 요일 토글, 소리·진동 스위치 배치, 겹치는 알림, v1.39 설정 이전을 비롯한 회귀 동작을 검사했다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Atemporary-alarm-list)
+- 남은 확인 — 실기기에서 v1.39 위 업데이트 설치, 작은 화면·큰 글자의 편집창, 같은 시각에 울리는 두 알림을 확인한다.

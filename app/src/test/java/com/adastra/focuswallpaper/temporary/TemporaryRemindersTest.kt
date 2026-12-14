@@ -5,12 +5,17 @@ import android.app.AlertDialog
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.TimePickerDialog
+import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.Switch
 import com.adastra.focuswallpaper.MainActivity
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,8 +37,11 @@ class TemporaryRemindersTest {
         val reminders = TemporaryReminders(context)
         val alarms = shadowOf(context.getSystemService(AlarmManager::class.java))
         val notifications = context.getSystemService(NotificationManager::class.java)
-        val rule = ReminderDay(enabled = true, title = "일어나기", intervalMinutes = 20, sound = false)
-        reminders.save(DayOfWeek.MONDAY, rule)
+        val days = setOf(DayOfWeek.MONDAY)
+        val rule = ReminderAlarm("stretch", days, title = "일어나기", intervalMinutes = 20, sound = false)
+        val water = ReminderAlarm("water", days, title = "물 마시기", mode = ReminderMode.CLOCK, vibration = false)
+        reminders.save(rule)
+        reminders.save(water)
         assertTrue(alarms.scheduledAlarms.isEmpty())
         reminders.setEnabled(true)
         val utc = ZoneOffset.UTC
@@ -44,22 +52,28 @@ class TemporaryRemindersTest {
         assertEquals(0L, scheduled.intervalMs)
         val late = Instant.parse("2026-12-14T09:45:00Z")
         reminders.fire(first.toEpochMilli(), late, utc)
-        val alert = notifications.activeNotifications.single().notification
-        assertEquals("일어나기", alert.extras.getCharSequence(Notification.EXTRA_TITLE))
+        val byTitle = notifications.activeNotifications.map { it.notification }.associateBy {
+            it.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+        }
+        assertEquals(setOf("일어나기", "물 마시기"), byTitle.keys)
+        val alert = byTitle.getValue("일어나기")
         assertEquals(0, alert.flags and Notification.FLAG_ONGOING_EVENT)
         val channel = notifications.getNotificationChannel(alert.channelId)
         assertNull(channel.sound)
         assertTrue(channel.shouldVibrate())
+        val otherChannel = notifications.getNotificationChannel(byTitle.getValue("물 마시기").channelId)
+        assertNotNull(otherChannel.sound)
+        assertFalse(otherChannel.shouldVibrate())
         assertEquals(Instant.parse("2026-12-14T10:00:00Z").toEpochMilli(), alarms.scheduledAlarms.single().triggerAtMs)
         notifications.cancelAll()
         reminders.fire(first.toEpochMilli(), late, utc)
         assertTrue(notifications.activeNotifications.isEmpty())
         reminders.setEnabled(false)
         assertTrue(alarms.scheduledAlarms.isEmpty())
-        assertEquals(rule, TemporaryReminders(context).settings().day(DayOfWeek.MONDAY))
+        assertEquals(listOf(rule, water), TemporaryReminders(context).settings().alarms)
     }
 
-    @Test fun temporaryMenuCollapsesSeparatelyAndSavesEachWeekdayIndependently() {
+    @Test fun addButtonOpensEditorWithWeekdayCirclesAndSideBySideSoundControls() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
         val root = activity.window.decorView
@@ -69,30 +83,70 @@ class TemporaryRemindersTest {
         root.findViewWithTag<View>("temporary:toggle").performClick()
         assertEquals(View.VISIBLE, details.visibility)
         assertEquals(View.GONE, root.findViewWithTag<View>("settings:other-content").visibility)
-        root.findViewWithTag<Switch>("temporary:day:1:enabled").performClick()
-        root.findViewWithTag<View>("temporary:day:1:edit").performClick()
+        root.findViewWithTag<View>("temporary:add").performClick()
         val edit = ShadowAlertDialog.getLatestAlertDialog()
         val form = edit.window!!.decorView
-        form.findViewWithTag<EditText>("temporary:title").setText("월요일 정리")
+        val monday = form.findViewWithTag<ViewGroup>("temporary:weekday:1")
+        val wednesday = form.findViewWithTag<View>("temporary:weekday:3")
+        assertFalse(monday.isSelected)
+        monday.performClick()
+        wednesday.performClick()
+        monday.performClick()
+        assertFalse(monday.isSelected)
+        monday.performClick()
+        assertEquals(GradientDrawable.OVAL, (monday.getChildAt(0).background as GradientDrawable).shape)
+        assertTrue(monday.isSelected)
+        assertTrue(wednesday.isSelected)
+        form.findViewWithTag<EditText>("temporary:title").setText("아침 정리")
         form.findViewWithTag<View>("temporary:start").performClick()
         val picker = ShadowAlertDialog.getLatestAlertDialog() as TimePickerDialog
         picker.updateTime(10, 15)
         picker.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         form.findViewWithTag<Spinner>("temporary:mode").setSelection(ReminderMode.CLOCK.ordinal)
         form.findViewWithTag<EditText>("temporary:clock-minute").setText("20")
-        form.findViewWithTag<Switch>("temporary:sound").performClick()
-        form.findViewWithTag<Switch>("temporary:vibration").performClick()
+        val sound = form.findViewWithTag<Switch>("temporary:sound")
+        val vibration = form.findViewWithTag<Switch>("temporary:vibration")
+        assertSame(sound.parent, vibration.parent)
+        assertEquals(LinearLayout.HORIZONTAL, (sound.parent as LinearLayout).orientation)
+        sound.performClick()
+        vibration.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         edit.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         val settings = TemporaryReminders(activity).settings()
         assertFalse(settings.enabled)
-        assertEquals(ReminderDay(enabled = true, title = "월요일 정리", mode = ReminderMode.CLOCK,
-            clockMinute = 20, start = 615, sound = false, vibration = false), settings.day(DayOfWeek.MONDAY))
-        assertEquals(ReminderDay(), settings.day(DayOfWeek.TUESDAY))
+        val alarm = settings.alarms.single()
+        assertEquals(ReminderAlarm(alarm.id, setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY),
+            title = "아침 정리", mode = ReminderMode.CLOCK, clockMinute = 20, start = 615, sound = false, vibration = false), alarm)
+        root.findViewWithTag<View>("temporary:alarm:${alarm.id}:edit").performClick()
+        val existing = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(existing.window!!.decorView.findViewWithTag<View>("temporary:weekday:3").isSelected)
+        existing.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+        root.findViewWithTag<Switch>("temporary:alarm:${alarm.id}:enabled").performClick()
+        assertFalse(TemporaryReminders(activity).settings().alarms.single().enabled)
         root.findViewWithTag<Switch>("temporary:enabled").performClick()
         assertTrue(TemporaryReminders(activity).settings().enabled)
         root.findViewWithTag<View>("temporary:toggle").performClick()
         assertEquals(View.GONE, details.visibility)
         controller.pause().stop().destroy()
+    }
+
+    @Test fun oldWeekdaySettingsMigrateOnceIncludingDisabledAlarms() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("temporary_reminders", Context.MODE_PRIVATE)
+        val saved = JSONObject().put("title", "이전 알림").put("mode", "CLOCK").put("interval", 35)
+            .put("clockMinute", 15).put("start", 540).put("end", 1080).put("sound", false).put("vibration", true)
+        prefs.edit().putBoolean("enabled", true)
+            .putString("day_1", saved.put("enabled", true).toString())
+            .putString("day_3", saved.put("enabled", false).toString()).commit()
+        val reminders = TemporaryReminders(context)
+        val monday = ReminderAlarm("legacy-1", setOf(DayOfWeek.MONDAY), title = "이전 알림",
+            mode = ReminderMode.CLOCK, intervalMinutes = 35, clockMinute = 15, sound = false)
+        val wednesday = monday.copy(id = "legacy-3", days = setOf(DayOfWeek.WEDNESDAY), enabled = false)
+        val migrated = ReminderSchedule(true, listOf(monday, wednesday))
+        assertEquals(migrated, reminders.settings())
+        assertEquals(migrated, TemporaryReminders(context).settings())
+        assertFalse(prefs.contains("day_1"))
+        reminders.remove(monday.id)
+        assertEquals(listOf(wednesday), TemporaryReminders(context).settings().alarms)
     }
 }
