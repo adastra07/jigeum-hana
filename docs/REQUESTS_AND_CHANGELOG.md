@@ -1,6 +1,6 @@
 # 지금 하나 — 요청 사항 및 업데이트 내역
 
-기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.40 (versionCode 42)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
+기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.41 (versionCode 43)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
 
 ## 개발 상태 — 2026-12-03 확인
 
@@ -16,7 +16,8 @@
 | 목록 이동과 프리셋 휴지통 | v1.37 · `checklist-preset-management` · 기준 `62186bf` | [초안 PR #12](https://github.com/adastra07/jigeum-hana/pull/12) |
 | 기본 목록 삭제 | v1.38 · `checklist-default-list-delete` · `c9cf3f6` | [초안 PR #13](https://github.com/adastra07/jigeum-hana/pull/13) · [CI #68](https://github.com/adastra07/jigeum-hana/actions/runs/47344715468) |
 | 임시 요일별 알림 | v1.39 · `temporary-reminders` · `e8c46ee` | [초안 PR #14](https://github.com/adastra07/jigeum-hana/pull/14) · [CI #69](https://github.com/adastra07/jigeum-hana/actions/runs/49154152545) |
-| 임시 알림 목록 | v1.40 · `temporary-alarm-list` · 기준 `e8c46ee` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/temporary-reminders...temporary-alarm-list) |
+| 임시 알림 목록 | v1.40 · `temporary-alarm-list` · `2ee61b3` | [초안 PR #15](https://github.com/adastra07/jigeum-hana/pull/15) · [CI #70](https://github.com/adastra07/jigeum-hana/actions/runs/49303538658) |
+| 앱 실행 아이콘 | v1.41 · `launcher-icon` · 기준 `2ee61b3` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/temporary-alarm-list...launcher-icon) |
 
 ## 1. 프로젝트 목표와 작업 원칙
 
@@ -179,6 +180,7 @@
 | 1.38 | 체크리스트 기본 목록 삭제와 할 일 보존 | `checklist-default-list-delete` |
 | 1.39 | 접이식 ‘임시’ 설정과 요일별 일회성 알림 | `temporary-reminders` |
 | 1.40 | 임시 알림 목록, + 추가, 알림별 요일 다중 선택 | `temporary-alarm-list` |
+| 1.41 | 회색 격자와 검은 체크 모양의 앱 실행 아이콘 | `launcher-icon` |
 
 APK 직접 다운로드 링크 요청에 따라 v1.12와 v1.13은 GitHub Release로 공개 배포했다. v1.14부터는 후속 전달 요청에 맞춰 APK 파일로 제공했으며 해당 버전의 Release는 만들지 않았다. 문서 작성도 새 APK 기능 버전으로 계산하지 않는다.
 
@@ -486,3 +488,10 @@ APK 1,963,251 bytes. v1.30과 서명 인증서 일치. SHA-256: `0e24cfa30f2f231
 - 반영 — 전체 스위치를 유지하고 각 알림을 따로 켜거나 편집·삭제할 수 있다. 같은 요일과 시각에도 여러 알림을 설정할 수 있다. v1.39 설정을 요일당 알림 하나로 옮긴다.
 - 검증 — JDK 17과 Android SDK 35에서 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 통과했다. 테스트 136개로 + 편집창과 요일 토글, 소리·진동 스위치 배치, 겹치는 알림, v1.39 설정 이전을 비롯한 회귀 동작을 검사했다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Atemporary-alarm-list)
 - 남은 확인 — 실기기에서 v1.39 위 업데이트 설치, 작은 화면·큰 글자의 편집창, 같은 시각에 울리는 두 알림을 확인한다.
+
+## v1.41 앱 실행 아이콘
+
+- 요청과 결정 — 사용자가 제공한 회색 원형 아이콘 그림을 홈 화면과 앱 목록에 적용한다.
+- 반영 — 회색 바탕, 십자 격자, 검은 체크를 Android 적응형 아이콘의 두 레이어로 구성했다. 바깥 모양은 기기 런처 설정을 따르고 테마 아이콘에는 단색 체크를 표시한다. [구현 위치](development/README.md)
+- 검증 — Android SDK 35의 `aapt2`에서 런처 아이콘과 두 벡터 레이어의 리소스 컴파일을 확인했다. Android 9에서 아이콘을 읽는 테스트를 추가하고 `testDebugUnitTest`, `lintDebug`, `assembleDebug`로 검증한다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Alauncher-icon)
+- 남은 확인 — 실기기에서 v1.40 위에 업데이트했을 때 홈 화면과 앱 목록에 새 아이콘이 표시되는지 확인한다.
