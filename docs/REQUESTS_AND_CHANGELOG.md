@@ -1,6 +1,6 @@
 # 지금 하나 — 요청 사항 및 업데이트 내역
 
-기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.42 (versionCode 44)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
+기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.43 (versionCode 45)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
 
 ## 개발 상태 — 2026-12-03 확인
 
@@ -19,6 +19,8 @@
 | 임시 알림 목록 | v1.40 · `temporary-alarm-list` · `2ee61b3` | [초안 PR #15](https://github.com/adastra07/jigeum-hana/pull/15) · [CI #70](https://github.com/adastra07/jigeum-hana/actions/runs/49303538658) |
 | 앱 실행 아이콘 | v1.41 · `launcher-icon` · `bebaa3d` | [초안 PR #16](https://github.com/adastra07/jigeum-hana/pull/16) · [CI #71](https://github.com/adastra07/jigeum-hana/actions/runs/49308119886) |
 | 임시 알림 자동 닫기 | v1.42 · `temporary-notification-timeout` · 기준 `bebaa3d` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/launcher-icon...temporary-notification-timeout) |
+
+| 체크 아이콘 흰 테두리 | v1.43 · `launcher-check-outline` · 기준 `773abd2` | [v1.42 기준 PR #17](https://github.com/adastra07/jigeum-hana/pull/17) |
 
 ## 1. 프로젝트 목표와 작업 원칙
 
@@ -504,3 +506,9 @@ APK 1,963,251 bytes. v1.30과 서명 인증서 일치. SHA-256: `0e24cfa30f2f231
 - 반영 — 알림마다 소리·진동 아래에 ‘1분 후 알림 자동 닫기’를 둔다. 새 알림과 이전 설정은 기본 꺼짐이다. 켜면 Android가 게시된 알림의 표시 시간을 관리한다.
 - 검증 — `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 통과했다. 자동 테스트 137개로 스위치 저장·재편집과 게시된 알림의 60초 제한 적용 여부를 확인했다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Atemporary-notification-timeout)
 - 남은 확인 — 실기기의 알림창에서 자동 닫기 켜짐·꺼짐에 따른 1분 뒤 표시를 확인한다.
+
+## v1.43 체크 아이콘 흰 테두리
+
+- 기본 실행 아이콘의 검은 체크에 얇은 흰 테두리를 추가했다. 테마 아이콘은 같은 경로를 단색으로 표시한다.
+- 벡터 경로는 `res/values/launcher_check_path.xml`에 두고 채색과 선 두께는 각 벡터에서 설정한다.
+- 기준은 v1.42의 `773abd2`다. 실제 기기 런처의 표시 확인은 별도다.

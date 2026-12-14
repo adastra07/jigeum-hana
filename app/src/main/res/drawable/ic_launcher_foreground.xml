@@ -5,7 +5,13 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:pathData="M39,54 L48.94,63.94 L69,44.06"
+        android:pathData="@string/launcher_check_path"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="8.75"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="@string/launcher_check_path"
         android:strokeColor="#000000"
         android:strokeWidth="6.75"
         android:strokeLineCap="round"
