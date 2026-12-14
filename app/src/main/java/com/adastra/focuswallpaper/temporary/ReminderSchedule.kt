@@ -23,7 +23,8 @@ internal data class ReminderAlarm(
     val start: Int = 9 * 60,
     val end: Int = 18 * 60,
     val sound: Boolean = true,
-    val vibration: Boolean = true
+    val vibration: Boolean = true,
+    val autoDismiss: Boolean = false
 ) {
     private fun minutes(): Sequence<Int> = when (mode) {
         ReminderMode.INTERVAL -> generateSequence(start + intervalMinutes) { it + intervalMinutes }.takeWhile { it < end }

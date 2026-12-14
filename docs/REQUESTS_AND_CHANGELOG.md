@@ -1,6 +1,6 @@
 # 지금 하나 — 요청 사항 및 업데이트 내역
 
-기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.41 (versionCode 43)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
+기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.42 (versionCode 44)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
 
 ## 개발 상태 — 2026-12-03 확인
 
@@ -17,7 +17,8 @@
 | 기본 목록 삭제 | v1.38 · `checklist-default-list-delete` · `c9cf3f6` | [초안 PR #13](https://github.com/adastra07/jigeum-hana/pull/13) · [CI #68](https://github.com/adastra07/jigeum-hana/actions/runs/47344715468) |
 | 임시 요일별 알림 | v1.39 · `temporary-reminders` · `e8c46ee` | [초안 PR #14](https://github.com/adastra07/jigeum-hana/pull/14) · [CI #69](https://github.com/adastra07/jigeum-hana/actions/runs/49154152545) |
 | 임시 알림 목록 | v1.40 · `temporary-alarm-list` · `2ee61b3` | [초안 PR #15](https://github.com/adastra07/jigeum-hana/pull/15) · [CI #70](https://github.com/adastra07/jigeum-hana/actions/runs/49303538658) |
-| 앱 실행 아이콘 | v1.41 · `launcher-icon` · 기준 `2ee61b3` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/temporary-alarm-list...launcher-icon) |
+| 앱 실행 아이콘 | v1.41 · `launcher-icon` · `bebaa3d` | [초안 PR #16](https://github.com/adastra07/jigeum-hana/pull/16) · [CI #71](https://github.com/adastra07/jigeum-hana/actions/runs/49308119886) |
+| 임시 알림 자동 닫기 | v1.42 · `temporary-notification-timeout` · 기준 `bebaa3d` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/launcher-icon...temporary-notification-timeout) |
 
 ## 1. 프로젝트 목표와 작업 원칙
 
@@ -181,6 +182,7 @@
 | 1.39 | 접이식 ‘임시’ 설정과 요일별 일회성 알림 | `temporary-reminders` |
 | 1.40 | 임시 알림 목록, + 추가, 알림별 요일 다중 선택 | `temporary-alarm-list` |
 | 1.41 | 회색 격자와 검은 체크 모양의 앱 실행 아이콘 | `launcher-icon` |
+| 1.42 | 임시 알림별 1분 후 자동 닫기 | `temporary-notification-timeout` |
 
 APK 직접 다운로드 링크 요청에 따라 v1.12와 v1.13은 GitHub Release로 공개 배포했다. v1.14부터는 후속 전달 요청에 맞춰 APK 파일로 제공했으며 해당 버전의 Release는 만들지 않았다. 문서 작성도 새 APK 기능 버전으로 계산하지 않는다.
 
@@ -495,3 +497,10 @@ APK 1,963,251 bytes. v1.30과 서명 인증서 일치. SHA-256: `0e24cfa30f2f231
 - 반영 — 회색 바탕, 십자 격자, 검은 체크를 Android 적응형 아이콘의 두 레이어로 구성했다. 바깥 모양은 기기 런처 설정을 따르고 테마 아이콘에는 단색 체크를 표시한다. [구현 위치](development/README.md)
 - 검증 — Android SDK 35의 `aapt2`에서 런처 아이콘과 두 벡터 레이어의 리소스 컴파일을 확인했다. Android 9에서 아이콘을 읽는 테스트를 추가하고 `testDebugUnitTest`, `lintDebug`, `assembleDebug`로 검증한다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Alauncher-icon)
 - 남은 확인 — 실기기에서 v1.40 위에 업데이트했을 때 홈 화면과 앱 목록에 새 아이콘이 표시되는지 확인한다.
+
+## v1.42 임시 알림 자동 닫기
+
+- 요청과 결정 — 임시 알림을 보낸 뒤 약 1분 후 알림창에서 닫는 스위치를 추가한다.
+- 반영 — 알림마다 소리·진동 아래에 ‘1분 후 알림 자동 닫기’를 둔다. 새 알림과 이전 설정은 기본 꺼짐이다. 켜면 Android가 게시된 알림의 표시 시간을 관리한다.
+- 검증 — `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 통과했다. 자동 테스트 137개로 스위치 저장·재편집과 게시된 알림의 60초 제한 적용 여부를 확인했다. [브랜치 Actions](https://github.com/adastra07/jigeum-hana/actions/workflows/android-debug.yml?query=branch%3Atemporary-notification-timeout)
+- 남은 확인 — 실기기의 알림창에서 자동 닫기 켜짐·꺼짐에 따른 1분 뒤 표시를 확인한다.
