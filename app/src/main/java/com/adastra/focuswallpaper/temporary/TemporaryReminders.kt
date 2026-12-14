@@ -52,7 +52,8 @@ internal class TemporaryReminders(private val context: Context) {
         id = id, days = days, enabled = item.getBoolean("enabled"), title = item.getString("title"),
         mode = ReminderMode.valueOf(item.getString("mode")), intervalMinutes = item.getInt("interval"),
         clockMinute = item.getInt("clockMinute"), start = item.getInt("start"), end = item.getInt("end"),
-        sound = item.getBoolean("sound"), vibration = item.getBoolean("vibration")
+        sound = item.getBoolean("sound"), vibration = item.getBoolean("vibration"),
+        autoDismiss = item.optBoolean("autoDismiss", false)
     ).takeIf(ReminderAlarm::isValid)
 
     private fun persist(items: List<ReminderAlarm>) {
@@ -61,7 +62,8 @@ internal class TemporaryReminders(private val context: Context) {
             encoded.put(JSONObject().put("id", alarm.id).put("days", JSONArray(alarm.days.map { it.value }))
                 .put("enabled", alarm.enabled).put("title", alarm.title).put("mode", alarm.mode.name)
                 .put("interval", alarm.intervalMinutes).put("clockMinute", alarm.clockMinute).put("start", alarm.start)
-                .put("end", alarm.end).put("sound", alarm.sound).put("vibration", alarm.vibration))
+                .put("end", alarm.end).put("sound", alarm.sound).put("vibration", alarm.vibration)
+                .put("autoDismiss", alarm.autoDismiss))
         }
         val update = prefs.edit().putString("alarms", encoded.toString())
         DayOfWeek.values().forEach { update.remove("day_${it.value}") }
@@ -153,7 +155,9 @@ internal class TemporaryReminders(private val context: Context) {
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(context, channelId).setSmallIcon(R.drawable.ic_focus)
-            .setContentTitle(rule.title).setContentIntent(open).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).build()
+            .setContentTitle(rule.title).setContentIntent(open).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER)
+            .apply { if (rule.autoDismiss) setTimeoutAfter(60_000L) }
+            .build()
         try {
             manager.cancel("temporary_reminder", 1)
             val tag = notificationTag(rule.id)

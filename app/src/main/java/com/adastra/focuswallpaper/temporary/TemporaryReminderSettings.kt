@@ -164,6 +164,8 @@ internal class TemporaryReminderSettings(
         val feedback = ui.row(body)
         feedback.addView(sound, LinearLayout.LayoutParams(0, -2, 1f))
         feedback.addView(vibration, LinearLayout.LayoutParams(0, -2, 1f))
+        val autoDismiss = toggle("1분 후 알림 자동 닫기", original.autoDismiss, "temporary:auto-dismiss")
+        body.addView(autoDismiss, LinearLayout.LayoutParams(-1, -2))
         val error = ui.text("", 13f, 0xffa52a2a.toInt()).apply { visibility = View.GONE }
         body.addView(error)
         val builder = AlertDialog.Builder(activity).setTitle(if (existing == null) "임시 알림 추가" else "임시 알림 편집")
@@ -199,7 +201,8 @@ internal class TemporaryReminderSettings(
                 }
                 val alarm = original.copy(title = name, days = days.toSet(), mode = selected,
                     intervalMinutes = elapsed ?: original.intervalMinutes, clockMinute = minute ?: original.clockMinute,
-                    start = start, end = end, sound = sound.isChecked, vibration = vibration.isChecked)
+                    start = start, end = end, sound = sound.isChecked, vibration = vibration.isChecked,
+                    autoDismiss = autoDismiss.isChecked)
                 if (problem != null || !alarm.isValid()) {
                     error.text = problem ?: "이 시간대에 알림이 한 번 이상 울리도록 시각이나 분을 조정해 주세요."
                     error.visibility = View.VISIBLE
