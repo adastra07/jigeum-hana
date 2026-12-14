@@ -14,6 +14,7 @@ import android.provider.Settings
 import com.adastra.focuswallpaper.MainActivity
 import com.adastra.focuswallpaper.R
 import com.adastra.focuswallpaper.TimerEngine
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.Instant
@@ -23,28 +24,68 @@ internal class TemporaryReminders(private val context: Context) {
     private val prefs = context.getSharedPreferences("temporary_reminders", Context.MODE_PRIVATE)
     private val alarms = context.getSystemService(AlarmManager::class.java)
 
-    fun settings(): ReminderSchedule = ReminderSchedule(prefs.getBoolean("enabled", false),
-        DayOfWeek.values().associateWith { day ->
-            val saved = prefs.getString("day_${day.value}", null)
-            if (saved == null) ReminderDay() else runCatching {
-                val json = JSONObject(saved)
-                ReminderDay(json.getBoolean("enabled"), json.getString("title"), ReminderMode.valueOf(json.getString("mode")),
-                    json.getInt("interval"), json.getInt("clockMinute"), json.getInt("start"), json.getInt("end"),
-                    json.getBoolean("sound"), json.getBoolean("vibration")).takeIf(ReminderDay::isValid) ?: ReminderDay()
-            }.getOrDefault(ReminderDay())
-        })
+    fun settings() = ReminderSchedule(prefs.getBoolean("enabled", false), readAlarms())
+
+    private fun readAlarms(): List<ReminderAlarm> {
+        val saved = prefs.getString("alarms", null)
+        if (saved != null) {
+            val array = runCatching { JSONArray(saved) }.getOrNull() ?: return emptyList()
+            return (0 until array.length()).mapNotNull { index ->
+                runCatching {
+                    val item = array.getJSONObject(index)
+                    val days = item.getJSONArray("days")
+                    val weekdays = (0 until days.length()).map { DayOfWeek.of(days.getInt(it)) }.toSet()
+                    decode(item, item.getString("id"), weekdays)
+                }.getOrNull()
+            }.distinctBy { it.id }
+        }
+        // v1.39 stored at most one reminder per weekday. Preserve the settings of every saved day.
+        val previous = DayOfWeek.values().mapNotNull { day ->
+            val item = prefs.getString("day_${day.value}", null) ?: return@mapNotNull null
+            runCatching { decode(JSONObject(item), "legacy-${day.value}", setOf(day)) }.getOrNull()
+        }
+        persist(previous)
+        return previous
+    }
+
+    private fun decode(item: JSONObject, id: String, days: Set<DayOfWeek>): ReminderAlarm? = ReminderAlarm(
+        id = id, days = days, enabled = item.getBoolean("enabled"), title = item.getString("title"),
+        mode = ReminderMode.valueOf(item.getString("mode")), intervalMinutes = item.getInt("interval"),
+        clockMinute = item.getInt("clockMinute"), start = item.getInt("start"), end = item.getInt("end"),
+        sound = item.getBoolean("sound"), vibration = item.getBoolean("vibration")
+    ).takeIf(ReminderAlarm::isValid)
+
+    private fun persist(items: List<ReminderAlarm>) {
+        val encoded = JSONArray()
+        items.forEach { alarm ->
+            encoded.put(JSONObject().put("id", alarm.id).put("days", JSONArray(alarm.days.map { it.value }))
+                .put("enabled", alarm.enabled).put("title", alarm.title).put("mode", alarm.mode.name)
+                .put("interval", alarm.intervalMinutes).put("clockMinute", alarm.clockMinute).put("start", alarm.start)
+                .put("end", alarm.end).put("sound", alarm.sound).put("vibration", alarm.vibration))
+        }
+        val update = prefs.edit().putString("alarms", encoded.toString())
+        DayOfWeek.values().forEach { update.remove("day_${it.value}") }
+        update.apply()
+    }
 
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("enabled", enabled).apply()
         sync()
     }
 
-    fun save(day: DayOfWeek, rule: ReminderDay) {
-        require(rule.isValid())
-        val json = JSONObject().put("enabled", rule.enabled).put("title", rule.title).put("mode", rule.mode.name)
-            .put("interval", rule.intervalMinutes).put("clockMinute", rule.clockMinute).put("start", rule.start)
-            .put("end", rule.end).put("sound", rule.sound).put("vibration", rule.vibration)
-        prefs.edit().putString("day_${day.value}", json.toString()).apply()
+    fun save(alarm: ReminderAlarm) {
+        require(alarm.isValid())
+        val items = readAlarms()
+        persist(if (items.any { it.id == alarm.id }) items.map { if (it.id == alarm.id) alarm else it } else items + alarm)
+        sync(replace = true)
+    }
+
+    fun remove(id: String) {
+        val before = readAlarms()
+        val after = before.filterNot { it.id == id }
+        if (after.size == before.size) return
+        persist(after)
+        context.getSystemService(NotificationManager::class.java).cancel(notificationTag(id), 1)
         sync(replace = true)
     }
 
@@ -56,7 +97,7 @@ internal class TemporaryReminders(private val context: Context) {
         val allowed = TimerEngine.notificationsAllowed(context)
         val next = if (allowed) settings.nextAfter(now, zone)?.toEpochMilli() else null
         val pending = if (previous > 0) alarmIntent(previous, PendingIntent.FLAG_NO_CREATE) else null
-        val previousDue = previous > 0 && allowed && settings.dueRule(Instant.ofEpochMilli(previous), now, zone) != null
+        val previousDue = previous > 0 && allowed && settings.dueAlarms(Instant.ofEpochMilli(previous), now, zone).isNotEmpty()
         if (!replace && pending != null && prefs.getBoolean("scheduledExactly", false) == exact &&
             (previous == next || previousDue)) return
 
@@ -82,10 +123,10 @@ internal class TemporaryReminders(private val context: Context) {
 
     fun fire(at: Long, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()) {
         if (at <= 0 || at != prefs.getLong("scheduledAt", 0)) return
-        val rule = settings().dueRule(Instant.ofEpochMilli(at), now, zone)
-        // Rearm from the actual delivery time. Duplicate or delayed broadcasts cannot replay skipped slots.
+        val due = settings().dueAlarms(Instant.ofEpochMilli(at), now, zone)
+        // Rearm from the delivery time so every eligible alarm posts at most once per broadcast.
         sync(replace = true, now = now, zone = zone)
-        if (rule != null && TimerEngine.notificationsAllowed(context)) show(rule)
+        if (TimerEngine.notificationsAllowed(context)) due.forEach(::show)
     }
 
     private fun alarmIntent(at: Long, flag: Int): PendingIntent? = PendingIntent.getBroadcast(
@@ -94,7 +135,7 @@ internal class TemporaryReminders(private val context: Context) {
         flag or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun show(rule: ReminderDay) {
+    private fun show(rule: ReminderAlarm) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val alerts = when {
             rule.sound && rule.vibration -> "소리·진동"
@@ -115,13 +156,16 @@ internal class TemporaryReminders(private val context: Context) {
             .setContentTitle(rule.title).setContentIntent(open).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).build()
         try {
             manager.cancel("temporary_reminder", 1)
-            manager.notify("temporary_reminder", 1, notification)
+            val tag = notificationTag(rule.id)
+            manager.cancel(tag, 1)
+            manager.notify(tag, 1, notification)
         }
         catch (_: SecurityException) { /* The system can revoke permission after the check. */ }
     }
 
     companion object {
         const val FIRE_ACTION = "com.adastra.focuswallpaper.temporary.FIRE"
+        private fun notificationTag(id: String) = "temporary_reminder:$id"
     }
 }
 
