@@ -1,6 +1,6 @@
 # 지금 하나 — 요청 사항 및 업데이트 내역
 
-기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.43 (versionCode 45)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
+기록 범위는 원본 v1.2부터 개발 브랜치의 **v1.44 (versionCode 46)**까지다. 아래 표에는 기능이 도입된 버전을, 각 버전의 검증 기록에는 당시 확인한 결과를 남겼다. 화면의 전체 동작은 [기능 목록](FEATURES.md), 수정할 위치는 [개발 안내](development/README.md)에서 확인한다.
 
 ## 개발 상태 — 2026-12-03 확인
 
@@ -21,6 +21,7 @@
 | 임시 알림 자동 닫기 | v1.42 · `temporary-notification-timeout` · 기준 `bebaa3d` | [변경 사항](https://github.com/adastra07/jigeum-hana/compare/launcher-icon...temporary-notification-timeout) |
 
 | 체크 아이콘 흰 테두리 | v1.43 · `launcher-check-outline` · 기준 `773abd2` | [v1.42 기준 PR #17](https://github.com/adastra07/jigeum-hana/pull/17) |
+| 회색 십자 두께 | v1.44 · `launcher-cross-thickness` · 기준 `86a4807` | [v1.43 기준 PR #18](https://github.com/adastra07/jigeum-hana/pull/18) |
 
 ## 1. 프로젝트 목표와 작업 원칙
 
@@ -512,3 +513,8 @@ APK 1,963,251 bytes. v1.30과 서명 인증서 일치. SHA-256: `0e24cfa30f2f231
 - 기본 실행 아이콘의 검은 체크에 얇은 흰 테두리를 추가했다. 테마 아이콘은 같은 경로를 단색으로 표시한다.
 - 벡터 경로는 `res/values/launcher_check_path.xml`에 두고 채색과 선 두께는 각 벡터에서 설정한다.
 - 기준은 v1.42의 `773abd2`다. 실제 기기 런처의 표시 확인은 별도다.
+
+## v1.44 실행 아이콘의 회색 십자
+
+- 배경 벡터의 가로선과 세로선 두께를 2.5에서 7.5로 늘렸다.
+- 기준은 v1.43의 `86a4807`이다. 실제 기기 런처의 표시 확인은 별도다.
