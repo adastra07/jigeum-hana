@@ -20,7 +20,7 @@ Kotlin 소스는 [focuswallpaper](../../app/src/main/java/com/adastra/focuswallp
 | 할 일 루틴 | `TaskRoutine.kt`, `TaskRoutineEditor.kt`, `MainActivity.kt`, `TaskOrder.kt` | 설정일 기준 반복, 짧은 달 처리, 기기 현지 날짜 변경 시 완료 체크 해제 |
 | 목록·분류 전환 | `CategoryStrip.kt`, `CategoryOrderControls.kt`, `StartupSelection.kt` | 두 화면의 공통 조작, 첫 실행과 탭 복귀의 선택 차이 |
 | 집중·기기 연동 | `TimerState.kt`, `TimerEngine.kt`, `WallpaperRenderer.kt` | 측정 상태, 완료 알람·알림 조작, 홈·잠금 배경 적용과 문구 제거 |
-| 앱 실행 아이콘 | [매니페스트](../../app/src/main/AndroidManifest.xml) · [적응형 아이콘](../../app/src/main/res/mipmap-anydpi/ic_launcher.xml) | 회색 격자를 배경 레이어에, 흰 테두리를 두른 검은 체크를 런처의 중앙 안전 영역에 둔다. 체크 모양은 `res/values/launcher_check_path.xml`에서 수정할 수 있다. 기본 아이콘의 `drawable/ic_launcher_foreground.xml`은 흰색과 검은색 선을 겹쳐 그리고, 테마 아이콘은 같은 경로를 단색으로 그린다. 알림의 작은 아이콘은 `drawable/ic_focus.xml`을 사용한다. |
+| 앱 실행 아이콘 | [매니페스트](../../app/src/main/AndroidManifest.xml) · [적응형 아이콘](../../app/src/main/res/mipmap-anydpi/ic_launcher.xml) | 회색 십자를 배경 레이어(`drawable/ic_launcher_background.xml`)에, 흰 테두리를 두른 검은 체크를 런처의 중앙 안전 영역에 둔다. 십자 두께는 배경 벡터의 `strokeWidth`, 체크 모양은 `res/values/launcher_check_path.xml`에서 수정할 수 있다. 기본 아이콘의 `drawable/ic_launcher_foreground.xml`은 흰색과 검은색 선을 겹쳐 그리고, 테마 아이콘은 같은 경로를 단색으로 그린다. 알림의 작은 아이콘은 `drawable/ic_focus.xml`을 사용한다. |
 | 임시 알림 | [temporary 패키지](../../app/src/main/java/com/adastra/focuswallpaper/temporary/) | 접이식 설정, 요일별 현지 시각 계산, 일회성 시스템 알람·알림 |
 | 캘린더 | `CalendarUi.kt`, `CalendarMonthView.kt`, `NoteEditorActivity.kt`, `NoteRepository.kt` | 월간 표시 → 날짜 목록 → 편집, 자동 저장, SQLite `notes.db` |
 | 노트 | `NotesUi.kt`, `NoteEditorActivity.kt`, `NoteFolderPaths.kt`, `NoteRepository.kt`, `MainActivity.kt` | 최근 메모 검색과 즐겨찾기, 하위 폴더, 메모 일괄 이동, 일반 메모 자동 저장, 화면 복귀 상태 |
